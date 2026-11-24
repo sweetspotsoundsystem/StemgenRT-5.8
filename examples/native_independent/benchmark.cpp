@@ -94,10 +94,14 @@ struct Graph {
   std::vector<Ort::Value> iv, ov;
   std::vector<float> delivered;
   std::vector<const char*> inputNames, outputNames;
+  std::vector<std::string> partitionInputs, partitionOutputs;
   explicit Graph(Ort::Env& env, const char* path, const Ort::SessionOptions& options) : session(env, path, options) {
     count = session.GetInputCount();
-    require((count == 5 || count == 6 || count == 14 || count == 15) && session.GetOutputCount() == count,
-            "Expected a selected child model or a 13/14-state combined graph");
+    const bool combined = count >= 14 && count <= 17;
+    const bool filtered = combined ? count >= 16 : count == 7 || count == 8;
+    const size_t coreCount = count - (filtered ? 2 : 0);
+    require((coreCount == 5 || coreCount == 6 || coreCount == 14 || coreCount == 15)
+            && session.GetOutputCount() == count, "Expected a selected child or combined separation graph");
     Ort::AllocatorWithDefaultOptions allocator;
     const auto type = session.GetOutputTypeInfo(0);
     const auto audio = type.GetTensorTypeAndShapeInfo().GetShape();
@@ -106,10 +110,10 @@ struct Graph {
     const auto historyType = session.GetInputTypeInfo(1);
     const auto history = historyType.GetTensorTypeAndShapeInfo().GetShape();
     std::vector<int64_t> expectedHistory, expectedLocal, expectedGlobal;
-    if (count == 14 || count == 15) {
+    if (combined) {
       require(audio[1] == 4, "The combined graph must emit four stems");
       kind = "independent";
-    } else if (count == 6) {
+    } else if (coreCount == 6) {
       require(audio[1] == 1, "The waveform specialist has one output");
       const auto localType = session.GetInputTypeInfo(2);
       const auto local = localType.GetTensorTypeAndShapeInfo().GetShape();
@@ -140,11 +144,12 @@ struct Graph {
     }
     std::vector<std::vector<int64_t>> inputShapes{
       {1, 2, 128}, expectedHistory, expectedLocal, expectedGlobal, {1, audio[1], 2, 128}};
-    if (count == 6) inputShapes.push_back({1, 1, 2, 128});
-    if (count == 14 || count == 15) {
+    if (coreCount == 6) inputShapes.push_back({1, 1, 2, 128});
+    if (combined) {
       require(history == std::vector<int64_t>{1, 2, 896}
               || history == std::vector<int64_t>{1, 2, 3968}, "Unsupported combined drums history geometry");
-      const auto vocalHistoryType = session.GetInputTypeInfo(count == 15 ? 11 : 10);
+      const size_t bassEnd = coreCount == 15 ? 11 : 10;
+      const auto vocalHistoryType = session.GetInputTypeInfo(bassEnd + (filtered ? 2 : 0));
       const auto vocalHistory = vocalHistoryType.GetTensorTypeAndShapeInfo().GetShape();
       require(vocalHistory == std::vector<int64_t>{1, 2, 896}
               || vocalHistory == std::vector<int64_t>{1, 2, 3968}, "Unsupported vocal history geometry");
@@ -153,14 +158,36 @@ struct Graph {
         {1, 1, 2, 128}, vocalHistory, {2, 20, 96}, {2, 1, 192}, {1, 1, 2, 128}};
       inputNames.assign(combinedInputs.begin(), combinedInputs.end());
       outputNames.assign(combinedOutputs.begin(), combinedOutputs.end());
-      if (count == 15) {
+      if (coreCount == 15) {
         inputShapes.insert(inputShapes.begin() + 10, std::vector<int64_t>{1, 1, 2, 128});
         inputNames.insert(inputNames.begin() + 10, "bass_waveform_numerator_tail");
         outputNames.insert(outputNames.begin() + 10, "next_bass_waveform_numerator_tail");
       }
+      if (filtered) {
+        inputShapes.insert(inputShapes.begin() + bassEnd, {{1, 1}, {1, 2, 63}});
+        inputNames.insert(inputNames.begin() + bassEnd, {"bass_readout_gain", "bass_readout_fir_history"});
+        outputNames.insert(outputNames.begin() + bassEnd, {"next_bass_readout_gain", "next_bass_readout_fir_history"});
+      }
     } else {
-      inputNames.assign(inputs.begin(), inputs.begin() + count);
-      outputNames.assign(outputs.begin(), outputs.begin() + count);
+      inputNames.assign(inputs.begin(), inputs.begin() + coreCount);
+      outputNames.assign(outputs.begin(), outputs.begin() + coreCount);
+      if (filtered) {
+        require(kind == "bass", "Only a Bass child can carry the correction history");
+        inputShapes.insert(inputShapes.end(), {{1, 1}, {1, 2, 63}});
+        inputNames.insert(inputNames.end(), {"readout_gain", "readout_fir_history"});
+        outputNames.insert(outputNames.end(), {"next_readout_gain", "next_readout_fir_history"});
+      }
+      const auto firstState = session.GetInputNameAllocated(1, allocator);
+      if (std::string(firstState.get()) == kind + "_audio_history") {
+        partitionInputs.reserve(count - 1);
+        partitionOutputs.reserve(count - 1);
+        for (size_t i = 1; i < count; ++i) {
+          partitionInputs.push_back(kind + "_" + inputNames[i]);
+          partitionOutputs.push_back("next_" + partitionInputs.back());
+          inputNames[i] = partitionInputs.back().c_str();
+          outputNames[i] = partitionOutputs.back().c_str();
+        }
+      }
     }
     auto outputShapes = inputShapes;
     outputShapes[0] = audio;

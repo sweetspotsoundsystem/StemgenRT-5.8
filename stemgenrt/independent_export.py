@@ -11,7 +11,8 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from . import band_export, specialist_export
+from . import band_export, specialist_export, filtered_bass_export
+from .filtered_bass import FilteredBassSeparator
 from .banded import BandSeparator
 from .specialist import SpecialistSeparator
 from .independent import IndependentStems, SOURCE_ORDER
@@ -21,6 +22,8 @@ from ._export.fp32 import _RFFT1024
 
 
 def _exporter(child):
+    if type(child) is FilteredBassSeparator:
+        return filtered_bass_export
     if type(child) is SpecialistSeparator:
         return specialist_export
     require(type(child) is BandSeparator, "Require a band or specialist child model")
@@ -59,7 +62,13 @@ class _IndependentStreamingWrapper(nn.Module):
                 module.batch_gates = batch_gru_gates
 
     def initial_state(self):
-        return tuple(value for child in self.children_by_source.values() for value in child.model.initial_state(1))
+        state = []
+        for child in self.children_by_source.values():
+            if isinstance(child, filtered_bass_export.FilteredBassStreamingWrapper):
+                state.extend(child.initial_state())
+            else:
+                state.extend(child.model.initial_state(1))
+        return tuple(state)
 
     def forward(self, audio_chunk, *states):
         estimates, next_states = [], []

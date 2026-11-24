@@ -123,9 +123,19 @@ def partition_model(source, destination):
     inputs, outputs = list(model.graph.input), list(model.graph.output)
     names = [v.name for v in inputs]
     out_names = [v.name for v in outputs]
-    if (len(inputs) != 14 or len(outputs) != 14 or names[0] != 'audio_chunk'
+    # A filtered Bass child carries its trained gain and stereo correction history.
+    count = len(inputs)
+    waveform = count in (15, 17)
+    filtered = count in (16, 17)
+    bass_count = COUNTS[1] + int(waveform) + 2 * int(filtered)
+    if waveform and (len(names) < 11 or names[10] != 'bass_waveform_numerator_tail'):
+        raise ValueError('Invalid optional Bass waveform state')
+    pos = 10 + int(waveform)
+    if filtered and names[pos:pos + 2] != ['bass_readout_gain', 'bass_readout_fir_history']:
+        raise ValueError('Invalid filtered Bass gain or FIR state')
+    if (count not in (14, 15, 16, 17) or len(outputs) != count or names[0] != 'audio_chunk'
             or out_names != ['separated_chunk', *('next_' + n for n in names[1:])]):
-        raise ValueError('Require the thirteen-state independent parent interface')
+        raise ValueError('Require an independent parent with ordered child states')
     terminal = [n for n in model.graph.node if 'separated_chunk' in n.output]
     if (len(terminal) != 1 or terminal[0].op_type != 'Concat' or len(terminal[0].input) != 4
             or {a.name: helper.get_attribute_value(a) for a in terminal[0].attribute}.get('axis') != 1):
@@ -137,7 +147,8 @@ def partition_model(source, destination):
             model.graph.value_info.append(helper.make_tensor_value_info(tensor, TensorProto.FLOAT, [1, 1, 2, 128]))
     prepared, records = [], []
     offset = 0
-    for index, (stem, count) in enumerate(zip(SOURCES, COUNTS)):
+    counts = (COUNTS[0], bass_count, COUNTS[2])
+    for index, (stem, count) in enumerate(zip(SOURCES, counts)):
         state_names = names[1 + offset:1 + offset + count]
         if not all(name.startswith(stem + '_') for name in state_names):
             raise ValueError('Parent state groups differ')

@@ -13,3 +13,5 @@ Training uses ordinary mixes, mixes with accompaniment attenuated to one quarter
     python scripts/train_bass_agreement.py report --device cpu --plan "$PLAN" --plan-sha256 "$SHA" --output "$OUT"
 
 Use the independent model exporter with the same authenticated specialists and sampling-average parents. Add `--bass-agreement-gate /path/to/weights.json SHA256 conditional` to export the learned gate, or select `scalar` for its matched control. The combined FP32 graph and its separate Bass partition both emit the corrected estimate.
+
+The [bandwidth-limited Bass readout](filtered-bass-agreement.md) uses the same supervised fit and carries the gain transition and filter history across hops.

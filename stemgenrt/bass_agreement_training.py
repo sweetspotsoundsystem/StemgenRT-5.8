@@ -142,7 +142,8 @@ def records(plan, digest, output, split):
     return rows, hashes
 
 
-def fit(plan, digest, output):
+def fitted_weights(plan, digest, output):
+    """Reconstruct both solutions directly from the registered per-artist fitting statistics."""
     rows, hashes = records(plan, digest, output, "fit")
     roots = sorted({r["root"] for r in rows})
     gram, cross = np.zeros((5, 5)), np.zeros(5)
@@ -157,6 +158,11 @@ def fit(plan, digest, output):
     weights = {"schema": agreement.SCHEMA, "plan_sha256": digest, "fit_files": hashes,
                "child_state_sha256": plan["child_state_sha256"], "gram": gram.tolist(), "cross": cross.tolist(),
                "coefficients": {k: v[0] for k, v in solutions.items()}, "training_objective_change": {k: v[1] for k, v in solutions.items()}}
+    return weights
+
+
+def fit(plan, digest, output):
+    weights = fitted_weights(plan, digest, output)
     path = output / "weights.json"
     if path.exists() and read(path) != weights:
         raise ValueError("Fitted training receipt changed")
