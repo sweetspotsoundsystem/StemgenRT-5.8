@@ -61,6 +61,8 @@ def native_fixture(model, output, report, checkpoints):
         "paired_mask_inference": "Independent native PyTorch models with final trained Bass output heads, zero state, one graph flush and exact partial-EOF crop",
         "joint_mask_inference": "Independent native PyTorch specialists with jointly trained output heads, zero state, one graph flush and exact partial-EOF crop",
     }.get(bass_role, "Independent native PyTorch EMA models; zero state, one graph flush, exact partial-EOF crop")
+    if getattr(model, "bass_gate", None) is not None:
+        reference = "Native PyTorch specialists with a fitted hop-local Bass correction and physical residual Other"
     write(output / "independent-pytorch.json", {
         "format": "SGRTG001: LE uint32 case count, then LE uint32 frames, input[2,T], deployed[4,2,T] LE float32",
         "fixture_sha256": ck.file_sha256(path), "generator_sha256": ck.file_sha256(__file__),
@@ -76,6 +78,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expected-updates", type=int, required=True)
+    parser.add_argument("--bass-agreement-gate", nargs=3, metavar=("WEIGHTS", "SHA256", "ARM"),
+                        help="Apply an authenticated conditional or scalar fitted hop-level Bass correction")
     parser.add_argument("--bass-blend-parent", type=Path, help="Frozen Bass EMA that initialized the continuation")
     parser.add_argument("--bass-blend-parent-sha256", help="Expected SHA-256 of the parent Bass checkpoint")
     parser.add_argument("--bass-trained-fraction", type=float, help="Fraction of the continuation in the parameter interpolation")
@@ -171,7 +175,13 @@ def main():
             checkpoints[s] = {"role": "joint_mask_inference", "updates": provenance["updates"],
                 "parent_updates": child.provenance["parent_training_updates"], "total_updates": child.provenance["training_updates"],
                 "joint_training": provenance, "state_sha256": ck.state_sha256(child.state_dict())}
-    model = IndependentStems(**children)
+    gate = None
+    if args.bass_agreement_gate is not None:
+        from stemgenrt.bass_agreement import load_gate
+        path, digest, role = args.bass_agreement_gate
+        gate = load_gate(path, digest, role, {s: r["state_sha256"] for s, r in checkpoints.items()})
+        checkpoints["bass"]["agreement_gate"] = {"weights_sha256": digest, "arm": role, **gate.specification()}
+    model = IndependentStems(**children, bass_gate=gate)
     args.output.mkdir(parents=True)
     report = export_fp32(model, args.output / "model.onnx")
     write(args.output / "model.json", report)

@@ -1,8 +1,7 @@
 """Evaluate three independent stems with one physical residual Other.
 
-Each module owns one output and its own causal state. No trunk, mask, hidden
-state or learned output correction is shared between instruments. This assembly
-does not alter or qualify the released plugin.
+Each specialist owns its causal state. An optional fitted Bass output correction
+uses the physical input and the Bass estimate from the same hop.
 """
 from typing import NamedTuple
 
@@ -10,6 +9,7 @@ import torch
 from torch import nn
 
 from ._model.dsp import require
+from .bass_agreement import BassAgreementGate
 from .model import ModelOutput
 
 SOURCE_ORDER = ("drums", "bass", "vocals", "other")
@@ -26,7 +26,7 @@ class IndependentStems(nn.Module):
     graph_alignment_samples = 128
     flush_hops = 1
 
-    def __init__(self, *, drums, bass, vocals):
+    def __init__(self, *, drums, bass, vocals, bass_gate=None):
         super().__init__()
         children = (drums, bass, vocals)
         require(len({id(m) for m in children}) == 3, "Require three independent models")
@@ -40,17 +40,23 @@ class IndependentStems(nn.Module):
                     and info["sample_rate"] == 44100 and info["flush_hops"] == 1,
                     "Independent models must have the same physical alignment")
             require(not any(module.training for module in model.modules()), "Evaluate frozen models in eval mode")
+        require(bass_gate is None or type(bass_gate) is BassAgreementGate, "Invalid optional Bass agreement gate")
+        self.bass_gate = bass_gate
         self.drums, self.bass, self.vocals = children
         self.register_buffer("output_source_scales", torch.ones(4))
         self.eval().requires_grad_(False)
 
     @property
     def architecture_metadata(self):
-        return {"version": "independent-dbv-physical-residual-other-v1", "source_order": list(SOURCE_ORDER),
+        result = {"version": "independent-dbv-physical-residual-other-v1", "source_order": list(SOURCE_ORDER),
                 "hop_samples": 128, "graph_alignment_samples": 128, "sample_rate": 44100,
                 "flush_hops": 1, "intended_total_latency_samples": 256,
                 "models": {name: getattr(self, name).architecture_metadata for name in SOURCE_ORDER[:3]},
                 "native_host_qualified": False, "output_policy": "independent DBV; Other is mixture minus DBV"}
+
+        if self.bass_gate is not None:
+            result.update(version="independent-dbv-bass-agreement-gate-v1", bass_agreement=self.bass_gate.specification())
+        return result
 
     def initial_state(self, batch_size, *, device=None):
         return IndependentState(*(getattr(self, name).initial_state(batch_size, device=device)
@@ -65,6 +71,8 @@ class IndependentStems(nn.Module):
         require(all(torch.equal(result.delayed_mixture, physical) for result in results[1:]),
                 "Independent models disagree on physical mixture coordinates")
         drums, bass, vocals = (r.deployed[:, 0] for r in results)
+        if self.bass_gate is not None:
+            bass = self.bass_gate(physical, bass)
         other = physical - ((drums + bass) + vocals)
         estimates = torch.stack((drums, bass, vocals, other), 1)
         return ModelOutput(estimates, estimates, estimates, torch.zeros_like(estimates), physical,
@@ -72,8 +80,12 @@ class IndependentStems(nn.Module):
 
     def compute_budget(self):
         children = {name: getattr(self, name).compute_budget() for name in SOURCE_ORDER[:3]}
-        return {"models": children,
+        result = {"models": children,
                 **{key: sum(row[key] for row in children.values()) for key in
                    ("parameters", "dense_macs_per_hop", "dense_macs_per_second", "persistent_state_bytes_fp32")},
                 "excludes": ["FFT", "normalization", "pointwise operations", "copies", "bias additions"],
                 "measured_runtime": False}
+        if self.bass_gate is not None:
+            result["gate_coefficients"] = self.bass_gate.coefficients.numel()
+            result["gate_additional_recurrent_state"] = 0
+        return result
