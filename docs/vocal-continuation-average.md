@@ -1,0 +1,9 @@
+# Fitting a vocal checkpoint average
+
+Four vocal continuation recipes share the released initialization, 8,000 optimizer updates, sample addresses, network geometry and EMA decay. The recipes are provided in `configs/vocals-finetune.json`, `configs/vocals-lr-ablation.json`, `configs/vocals-auxiliary-ablation.json` and `configs/vocals-zero-auxiliary.json`. Train them with the normal streaming trainer on their original released vocal starting checkpoint.
+
+The candidate averages all four EMA parameter sets in FP64. The matched arm uses the default continuation. Each arm interpolates from the released parameters to its continuation at one of five fractions. A calibration panel scores the actual resulting networks. It selects the fraction with the highest equal-corpus average of ordinary vocal and residual Other SDR gains among fractions meeting the isolated, absent, quiet and bandwidth conditions. It uses the smaller fraction on ties. The weighted parameters round to FP32 once.
+
+Run the `statistics`, `fit`, `transfer` and `report` stages of `scripts/fit_vocal_continuations.py` with the registered plan, its checksum and the same output directory. The fit receipt records the four original training checkpoints, shared parent identity, complete strength curves and selected weights. A separate transfer panel compares the sealed choices while keeping the trained filtered Bass and Drums fixed.
+
+To export, prepare the registered Bass average and filtered correction with `scripts/export_independent_model.py`. Add `--vocal-average-weights WEIGHTS SHA256 ARM` and four `--vocal-continuation RECIPE CHECKPOINT SHA256` arguments. The supported recipes are `default`, `high_rate`, `strong_aux` and `zero_aux`. The fitted arm is `four_recipe` or `default`. The exporter authenticates the starting three stem states and the completed optimizer checkpoints. Inference runs one vocal network with the original streaming state and hop geometry.
