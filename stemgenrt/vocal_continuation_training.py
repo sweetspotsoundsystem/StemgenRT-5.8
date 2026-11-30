@@ -211,7 +211,7 @@ def main():
         raise ValueError("Supply the sealed vocal fitting and transfer protocol")
     allowed(p);p["_digest"]=a.sha256;a.output.mkdir(exist_ok=True,parents=True)
     from .joint_teacher_training import configure
-    configure(p["seed"],a.device)
+    configure(p["seed"],a.device if a.stage in ("statistics", "transfer") else "cpu")
     if a.stage=="statistics":
         if a.device!=p["fit_device"]:raise ValueError("Require the registered calibration backend")
         collect(p,a.output,"fit",a.device)

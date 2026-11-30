@@ -93,6 +93,9 @@ def main():
                         help="Additional Bass checkpoint and digest for a two-stream fixed/alternating average; supply three times")
     parser.add_argument("--bass-mask-pilot", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
                         help="Final paired output-head checkpoint, digest and supervised or student arm")
+    parser.add_argument("--vocal-low-rate-repeat", nargs=5,
+                        metavar=("ORIGINAL", "ORIGINAL_SHA256", "REPEAT", "REPEAT_SHA256", "ARM"),
+                        help="Use a complete original or independent repeated low-rate vocal EMA")
     parser.add_argument("--vocal-average-weights", nargs=3, metavar=("WEIGHTS", "SHA256", "ARM"),
                         help="Apply a fitted vocal continuation average after preparing the registered Bass and Drums")
     parser.add_argument("--vocal-continuation", action="append", nargs=3, metavar=("RECIPE", "CHECKPOINT", "SHA256"),
@@ -120,6 +123,8 @@ def main():
         parser.error("Supply exactly three additional Bass sampling parents")
     if args.bass_mask_pilot is not None and args.bass_mask_pilot[2] not in MASK_ARMS:
         parser.error("Bass mask pilot arm must be supervised or student")
+    if args.vocal_low_rate_repeat and (args.vocal_average_weights or args.vocal_low_rate_repeat[-1] not in ("original", "repeat")):
+        parser.error("Choose the original or repeated vocal endpoint as the sole vocal replacement")
     if bool(args.vocal_continuation) != bool(args.vocal_average_weights):
         parser.error("Supply the vocal weights and their four continuation checkpoints together")
     if args.joint_teacher_heads is not None:
@@ -233,6 +238,17 @@ def main():
             "starting_checkpoint": checkpoints["vocals"], "parent_updates": voice.provenance["training_updates"],
             "total_updates": voice.provenance["training_updates"], "average": voice.provenance["vocal_continuation_average"],
             "state_sha256": ck.state_sha256(voice.state_dict())}
+    if args.vocal_low_rate_repeat:
+        from stemgenrt.vocal_low_rate_repeat import load_endpoints
+        path_a, sha_a, path_b, sha_b, arm = args.vocal_low_rate_repeat
+        refs = {"original": {"path": path_a, "sha256": sha_a}, "repeat": {"path": path_b, "sha256": sha_b}}
+        models, identities = load_endpoints(children["vocals"], refs)
+        voice = models[arm]
+        checkpoints["vocals"] = {"role": "low_rate_vocal_" + arm, "updates": identities[arm]["updates"],
+            "parent_updates": children["vocals"].provenance["training_updates"],
+            "total_updates": voice.provenance["training_updates"], "state_sha256": identities[arm]["state_sha256"],
+            "starting_checkpoint": checkpoints["vocals"], "matched_training": identities}
+        children["vocals"] = voice
     model = IndependentStems(**children, bass_gate=gate)
     args.output.mkdir(parents=True)
     report = export_fp32(model, args.output / "model.onnx")
