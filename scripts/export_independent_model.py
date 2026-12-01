@@ -96,6 +96,8 @@ def main():
     parser.add_argument("--vocal-low-rate-repeat", nargs=5,
                         metavar=("ORIGINAL", "ORIGINAL_SHA256", "REPEAT", "REPEAT_SHA256", "ARM"),
                         help="Use the original or repeated low-rate vocal EMA, or their parameter midpoint")
+    parser.add_argument("--vocal-symmetry-heads", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
+                        help="Apply a single-pass vocal readout trained with native or four-view supervision")
     parser.add_argument("--vocal-objective-transport", nargs=5,
                         metavar=("PHYSICAL", "SHA_PHYSICAL", "REFERENCE", "SHA_REFERENCE", "ARM"),
                         help="Apply the matched physical-minus-reference weight difference to the common vocal midpoint")
@@ -132,6 +134,11 @@ def main():
         parser.error("Bass mask pilot arm must be supervised or student")
     if args.vocal_low_rate_repeat and (args.vocal_average_weights or args.vocal_low_rate_repeat[-1] not in ("original", "repeat", "midpoint")):
         parser.error("Choose one low-rate vocal endpoint or the matched midpoint")
+    if args.vocal_symmetry_heads and (args.vocal_average_weights or args.vocal_low_rate_repeat
+            or args.vocal_residual_endpoint or args.vocal_mask_calibration or args.vocal_objective_transport
+            or args.vocal_symmetry_heads[-1] not in ("reference","distilled")
+            or not args.bass_agreement_gate or args.bass_agreement_gate[-1]!="filtered"):
+        parser.error("The single-pass vocal student requires its original voice, filtered Bass and matched training arm")
     if args.vocal_objective_transport and (not args.vocal_low_rate_repeat or args.vocal_low_rate_repeat[-1] != "midpoint"
             or args.vocal_mask_calibration or args.vocal_residual_endpoint or args.vocal_objective_transport[-1] not in ("forward", "half", "reverse")
             or not args.bass_agreement_gate or args.bass_agreement_gate[-1] != "filtered"):
@@ -301,6 +308,16 @@ def main():
                 "parent_updates":voice.provenance["training_updates"], "total_updates":voice.provenance["training_updates"],
                 "state_sha256":ck.state_sha256(voice.state_dict()), "starting_checkpoint":checkpoints["vocals"],
                 "contrast":voice.provenance["vocal_objective_transport"]}
+        children["vocals"] = voice
+    if args.vocal_symmetry_heads:
+        from stemgenrt import vocal_symmetry
+        path, digest, role = args.vocal_symmetry_heads
+        peers = {s:ck.state_sha256(child.state_dict()) for s,child in children.items()}
+        voice = vocal_symmetry.deploy(children["vocals"], peers, path, digest, role)
+        training = voice.provenance["vocal_symmetry_student"]
+        checkpoints["vocals"] = {"role":"vocal_symmetry_"+role, "updates":training["updates"],
+            "parent_updates":voice.provenance["parent_training_updates"], "total_updates":voice.provenance["training_updates"],
+            "state_sha256":ck.state_sha256(voice.state_dict()), "starting_checkpoint":checkpoints["vocals"], "paired_training":training}
         children["vocals"] = voice
     model = IndependentStems(**children, bass_gate=gate)
     args.output.mkdir(parents=True)

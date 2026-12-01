@@ -54,7 +54,7 @@ def energy(a):
 
 
 @torch.inference_mode()
-def measure(p, track, item, systems, seen, device):
+def measure(p, track, item, systems, seen, device, *, render_vocals=None):
     _, original_bass, drums, filtered, vocals = systems
     warm = p["warmup_samples"]
     roles = ["release", *vocals]
@@ -82,7 +82,10 @@ def measure(p, track, item, systems, seen, device):
         if not torch.equal(deploy.delayed_mixture[..., start:], bx[..., warm:]):
             raise ValueError("Lost filtered Bass alignment or EOF flush")
         filt_b = deploy.deployed[:,0,:,start:]
-        voice_outputs = {name:render(model, audio, warm) for name, model in vocals.items()}
+        voice_outputs = ({name:render(model, audio, warm) for name, model in vocals.items()}
+                         if render_vocals is None else render_vocals(audio, warm))
+        if voice_outputs.keys() != vocals.keys():
+            raise ValueError("Rendered vocal roles differ from the registered measurement")
         for i, name in enumerate(roles):
             voice = voice_outputs["filtered" if name == "release" else name]
             bass = base_b if name == "release" else filt_b
