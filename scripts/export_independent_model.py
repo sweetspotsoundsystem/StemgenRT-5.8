@@ -275,10 +275,10 @@ def main():
             checkpoints["vocals"].update(role="vocal_mask_calibration", state_sha256=ck.state_sha256(voice.state_dict()),
                                           mask_calibration=voice.provenance["vocal_mask_calibration"])
         if args.vocal_residual_endpoint:
-            from stemgenrt.vocal_residual_training import load_endpoint
+            from stemgenrt import vocal_residual_training
             path, digest, role = args.vocal_residual_endpoint
             peers = {s: ck.state_sha256(children[s].state_dict()) for s in ("drums", "bass")}
-            voice, identity = load_endpoint(voice, identities, peers, path, digest, role)
+            voice, identity = vocal_residual_training.load_endpoint(voice, identities, peers, path, digest, role)
             checkpoints["vocals"] = {"role": "vocal_residual_" + role, "updates": identity["updates"],
                 "parent_updates": identity["parent_updates"], "total_updates": voice.provenance["training_updates"],
                 "state_sha256": identity["state_sha256"], "starting_checkpoint": checkpoints["vocals"],

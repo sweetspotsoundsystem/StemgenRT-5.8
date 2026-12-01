@@ -1,7 +1,9 @@
 import copy
+import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
+import sys
 
 import pytest
 import torch
@@ -96,3 +98,25 @@ def test_full_vocal_endpoint_authenticates_midpoint_source_arm_and_cursor(monkey
     state.next_sample_index -= 16
     with pytest.raises(ValueError, match="mismatched"):
         trial.load_endpoint(*args,"physical")
+
+@pytest.mark.parametrize("use_residual", [False, True])
+def test_public_export_cli_loads_the_initial_drum_checkpoint_first(tmp_path, monkeypatch, use_residual):
+    script = Path(__file__).resolve().parents[1]/"scripts/export_independent_model.py"
+    spec = importlib.util.spec_from_file_location("test_export_entry", script)
+    exporter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(exporter)
+    args = [str(script), "--output", str(tmp_path/"out"), "--expected-updates", "40000"]
+    for name in ("drums","bass","vocals"):
+        args += ["--"+name+"-checkpoint", name+".pt", "--"+name+"-sha256", "a"*64]
+    if use_residual:
+        args += ["--bass-agreement-gate","filter","f"*64,"filtered","--vocal-low-rate-repeat",
+                 "original","b"*64,"repeat","c"*64,"midpoint","--vocal-residual-endpoint","endpoint","d"*64,"physical"]
+    class FirstCheckpointReached(Exception):
+        pass
+    def first(path, digest, source, steps, *, expected_parent_updates):
+        assert (path, digest, source, steps, expected_parent_updates) == (Path("drums.pt"), "a"*64, "drums", 40000, 0)
+        raise FirstCheckpointReached
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(exporter, "load_endpoint", first)
+    with pytest.raises(FirstCheckpointReached):
+        exporter.main()
