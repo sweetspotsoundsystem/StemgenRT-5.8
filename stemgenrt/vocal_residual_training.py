@@ -22,7 +22,7 @@ PEERS = {"drums": "923701361e50db8418e1b9e17f5b3f1728857e1707024ca1c3820d459f708
          "bass": "8a833d76f69a937943267ab500b13702a5151fcc5afd46bee84e66c6c2d9efd7"}
 
 
-def load_endpoint(parent, endpoints, peers, path, digest, arm):
+def restore_endpoint_with_config(parent, endpoints, peers, path, digest, arm):
     """Restore the final EMA and validate its initialization, peer identities and training schedule."""
     if (arm not in ARMS or type(parent) is not BandSeparator or parent.sources != ("vocals",)
             or peers != PEERS or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
@@ -52,6 +52,11 @@ def load_endpoint(parent, endpoints, peers, path, digest, arm):
     identity = {"arm": arm, "checkpoint_sha256": digest, "state_sha256": checkpoint.state_sha256(model.state_dict()),
                 "midpoint_state_sha256": base, "matched_parents": endpoints, "peers": peers, "updates": state.step,
                 "parent_updates": 48000, "data_range": [START, state.next_sample_index], "data_identity": state.data_identity}
+    return model, identity, cfg
+
+
+def load_endpoint(parent, endpoints, peers, path, digest, arm):
+    model, identity, _ = restore_endpoint_with_config(parent, endpoints, peers, path, digest, arm)
     return model, identity
 
 

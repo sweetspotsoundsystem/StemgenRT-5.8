@@ -1,0 +1,11 @@
+# Isolating the vocal training objective
+
+Two full vocal networks use the same 2,048 Adam updates from the same starting midpoint, with matched crops, remixes, learning rates, and frozen deployment peers. One objective trains Vocals and physical Other together. Its control puts the ordinary SDR weight on Vocals. This comparison tests whether the difference between the two final EMA parameter sets can improve the starting model.
+
+Build the two runs with the complete training and recovery instructions in [Vocal residual training](vocal-residual-training.md). The study's `seal` stage checks both journal histories update by update, including the absolute sample addresses, pre- and post-remix waveform hashes, augmentation recipes and learning rates. It also verifies each final checkpoint, shared midpoint and fixed inference buffers.
+
+For each trainable parameter, the forward model adds the physical EMA minus the control EMA to its starting midpoint. Compute the subtraction and addition in float64, then round once to the original dtype. A half-strength model and a reversed-sign model serve as diagnostics. The prespecified forward model is the sole quality candidate. The resulting vocal specialist has the same trainable parameter inventory and streaming geometry as its starting model.
+
+Run `scripts/evaluate_vocal_objective_transport.py` with the stages `seal`, `score` and `report`. Pass the registered plan, its SHA-256 and the output directory. Use the registered device for scoring. Each report measures ordinary Vocals and residual Other, bass-only and quiet cases, vocal isolation and absence, and residual boundary and high-frequency errors. The fresh crop panel and the validation recordings are reported separately.
+
+To export, provide the released specialists, the filtered Bass recipe and both low-rate vocal checkpoints to the normal independent exporter. Select `midpoint` for `--vocal-low-rate-repeat` and supply `--vocal-objective-transport PHYSICAL SHA_PHYSICAL REFERENCE SHA_REFERENCE ARM`. The available arms are `forward`, `half` and `reverse`. The generated checkpoint description records the two complete training endpoints, applied scale and resulting vocal state.
