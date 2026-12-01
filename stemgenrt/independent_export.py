@@ -48,6 +48,8 @@ class _IndependentStreamingWrapper(nn.Module):
     def __init__(self, model, *, batch_carrier_analysis=False, batch_gru_gates=False):
         super().__init__()
         self.contract = interface(model)
+        self.bass_gate = copy.deepcopy(model.bass_gate)
+        self.bass_history_index = self.contract["state_names"].index("bass_audio_history")
         self.children_by_source = nn.ModuleDict({source: _exporter(getattr(model, source)).make_export_copy(
             getattr(model, source)) for source in SOURCE_ORDER[:3]})
         self.physical_history_index = self.contract["state_names"].index("vocals_audio_history")
@@ -84,6 +86,9 @@ class _IndependentStreamingWrapper(nn.Module):
         # Every child history ends at the previous received input sample.
         # Use its literal last hop, not the newly supplied audio_chunk.
         physical = states[self.physical_history_index][..., -128:]
+        if self.bass_gate is not None:
+            bass_physical = states[self.bass_history_index][..., -128:]
+            estimates[1] = self.bass_gate(bass_physical, estimates[1][:, 0])[:, None]
         other = physical - ((estimates[0][:, 0] + estimates[1][:, 0]) + estimates[2][:, 0])
         return torch.cat((*estimates, other[:, None]), dim=1), *next_states
 
