@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import sys
 import tempfile
 
@@ -395,6 +396,20 @@ def _atomic_save(path, payload):
 def _validate_training_provenance(config, provenance):
     from .data import validate_checkpoint as validate_data_checkpoint
     validate_data_checkpoint(config, provenance)
+    if "vocal_midpoint_sha256" in config or "current_stage_vocal_midpoint" in provenance:
+        start = provenance.get("current_stage_vocal_midpoint", {})
+        midpoint_hash = config.get("vocal_midpoint_sha256")
+        endpoints = start.get("endpoints") if isinstance(start, dict) else None
+        _require(isinstance(midpoint_hash, str) and re.fullmatch("[0-9a-f]{64}", midpoint_hash)
+                 and isinstance(start, dict) and start.get("state_sha256") == midpoint_hash
+                 and isinstance(endpoints, dict) and set(endpoints) == {"original", "repeat"}
+                 and config.get("model_family") == "banded" and config.get("target_source") == "vocals",
+                 "Vocal midpoint training provenance differs")
+        for ref in endpoints.values():
+            _require(isinstance(ref, dict) and ref.get("updates") == 8000 and all(
+                isinstance(ref.get(k), str) and re.fullmatch("[0-9a-f]{64}", ref[k])
+                for k in ("state_sha256", "checkpoint_sha256", "parent_state_sha256")),
+                "Vocal midpoint checkpoint identity differs")
     if ("release_margin_weight" in config or "bass_release_sha256" in config or "release_margin_solo_multiplier" in config
             or "current_stage_bass_release_margin" in provenance):
         from ._losses.release_margin import specification
@@ -414,9 +429,10 @@ def _validate_training_provenance(config, provenance):
         from ._losses.residual_other import specification
         weight = config.get("residual_other_weight", 0.)
         sdr_weight = config.get("residual_other_sdr_weight", 0.)
-        _require((weight or sdr_weight) and config.get("model_family") == "specialist" and config.get("target_source") == "bass"
+        target = config.get("target_source")
+        _require((weight or sdr_weight) and (config.get("model_family"),target) in (("specialist","bass"),("banded","vocals"))
                  and provenance.get("current_stage_residual_other") == specification(
-                     weight, config.get("residual_peer_sha256"), sdr_weight=sdr_weight),
+                     weight, config.get("residual_peer_sha256"), sdr_weight=sdr_weight,target_source=target),
                  "Residual Other checkpoint recipe differs from its training provenance")
     if ("teacher_coefficient" in config or "teacher_supervision" in config
             or "branch_memory_current_stage_teacher_supervision" in provenance
@@ -432,6 +448,8 @@ def save_training_checkpoint(path, model, optimizer, ema, *, step, next_sample_i
     _require(type(model) in (StemgenRT58, CompactSeparator, BandSeparator, SpecialistSeparator) and isinstance(config, dict)
              and type(ema) is ParameterEMA and ema.updates == step, "Invalid training checkpoint objects")
     _validate_training_provenance(config, model.provenance)
+    if "vocal_midpoint_sha256" in config:
+        _require(ema.base_state_sha256 == config["vocal_midpoint_sha256"], "Vocal continuation EMA starting state differs")
     _validate_geometry_config(config, model)
     _validate_cursor(step, next_sample_index, config)
     _validate_optimizer(model, optimizer, step)
@@ -470,6 +488,9 @@ def _training_payload(envelope):
              and payload["data_identity_sha256"] == _json_sha(payload["data_identity"]),
              "Checkpoint configuration or dataset fingerprint differs")
     _validate_training_provenance(payload["config"], payload["provenance"])
+    if "vocal_midpoint_sha256" in payload["config"]:
+        _require(payload["ema"]["base_state_sha256"] == payload["config"]["vocal_midpoint_sha256"],
+                 "Vocal continuation EMA has a different starting state")
     _validate_cursor(payload["step"], payload["next_sample_index"], payload["config"])
     if payload["schema"] in (COMPACT_SCHEMA, BAND_SCHEMA, SPECIALIST_SCHEMA):
         provenance = payload["provenance"]

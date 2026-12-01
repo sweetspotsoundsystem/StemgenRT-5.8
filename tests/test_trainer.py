@@ -227,6 +227,7 @@ def test_resume_uses_restored_objects_cursor_identities_and_rng(harness, monkeyp
     expected_config.pop("teacher_coefficient")
     expected_config.pop("teacher_checkpoint")
     expected_config.pop("auxiliary_weight")
+    expected_config.pop("vocal_midpoint_sha256")
     expected_config.pop("residual_other_weight")
     expected_config.pop("residual_other_sdr_weight")
     expected_config.pop("residual_peer_sha256")
@@ -290,6 +291,8 @@ def test_primary_sdr_option_reaches_updates_and_checkpoint_config(harness, monke
     trainer.train(config, "train.json", tmp_path / "candidate", stop_after=2)
     assert observed == [.2, .2]
     assert calls.saves[0]["config"]["extra_ordinary_primary_sdr_weight"] == .2
+    rolling = json.loads((tmp_path / "candidate/latest-checkpoint.json").read_text())
+    assert rolling["step"] == calls.saves[-1]["step"] and rolling["sha256"] == "saved-bytes"
     saved_config = json.loads((tmp_path / "candidate/config.json").read_text())
     assert saved_config["extra_ordinary_primary_sdr_weight"] == .2
 

@@ -1,0 +1,40 @@
+{
+  "model_family": "banded",
+  "steps": 2048,
+  "batch_size": 16,
+  "microbatch_size": 4,
+  "auxiliary_microbatch_size": 2,
+  "crop_samples": 264576,
+  "warmup_samples": 88064,
+  "lr": 6e-05,
+  "min_lr": 6e-06,
+  "warmup": 80,
+  "checkpoint_every": 128,
+  "seed": 20261003,
+  "data_seed": 60,
+  "data_start": 9280000,
+  "root_weights": {
+    "musdb18hq_train": 0.5,
+    "moisesdb_train": 0.5
+  },
+  "vocal_active_probability": 0.85,
+  "ema_decay": 0.995,
+  "precision": "fp32",
+  "device": "cuda",
+  "workers": 2,
+  "extra_ordinary_primary_sdr_weight": 0.0,
+  "teacher_coefficient": 0.0,
+  "past_filter": false,
+  "attention_window": 32,
+  "track_sampling": "uniform",
+  "target_source": "vocals",
+  "band_width": 96,
+  "band_global_width": 192,
+  "band_layers": 2,
+  "vocal_midpoint_sha256": "193edd16fdb09902cc4f3520d579735d9c51adc715d379457f47ad9dfb89247e",
+  "residual_peer_sha256": {
+    "drums": "923701361e50db8418e1b9e17f5b3f1728857e1707024ca1c3820d459f708cf6",
+    "bass": "8a833d76f69a937943267ab500b13702a5151fcc5afd46bee84e66c6c2d9efd7"
+  },
+  "residual_other_sdr_weight": 0.2
+}

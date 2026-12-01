@@ -1,4 +1,4 @@
-"""Ordinary-mixture supervision for Bass through the deployed residual Other."""
+"""Ordinary-mixture supervision through the deployed residual Other."""
 from __future__ import annotations
 
 import math
@@ -21,17 +21,19 @@ def validate_weights(weight, sdr_weight):
             raise ValueError("Residual Other weights must be finite and nonnegative")
 
 
-def validate_recipe(weight, hashes, *, sdr_weight=0.):
+def validate_recipe(weight, hashes, *, sdr_weight=0., target_source="bass"):
     validate_weights(weight, sdr_weight)
     if not (weight or sdr_weight) and hashes is None:
         return
-    if (not (weight or sdr_weight) or not isinstance(hashes, dict) or set(hashes) != {"drums", "vocals"}
+    peer_names = {"bass":{"drums","vocals"}, "vocals":{"drums","bass"}}
+    if (not (weight or sdr_weight) or target_source not in peer_names
+            or not isinstance(hashes, dict) or set(hashes) != peer_names[target_source]
             or any(not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v) for v in hashes.values())):
-        raise ValueError("Residual Other supervision requires a positive weight and Drums/Vocals SHA-256 digests")
+        raise ValueError("Residual Other supervision requires a positive weight and the matching frozen peer SHA-256 digests")
 
 
-def specification(weight, hashes, *, sdr_weight=0.):
-    validate_recipe(weight, hashes, sdr_weight=sdr_weight)
+def specification(weight, hashes, *, sdr_weight=0., target_source="bass"):
+    validate_recipe(weight, hashes, sdr_weight=sdr_weight, target_source=target_source)
     result = {"version": "bass-residual-other-v1", "weight": weight, "peer_checkpoint_sha256": hashes,
               "role": "ema", "mixture_power_floor": MIXTURE_POWER_FLOOR}
     if sdr_weight:
@@ -39,6 +41,10 @@ def specification(weight, hashes, *, sdr_weight=0.):
                       hop_samples=METRICS.hop_samples, activity_dbfs=METRICS.activity_dbfs, epsilon=METRICS.epsilon,
                       ratio_db_limits=[METRICS.db_floor, METRICS.db_ceiling],
                       sdr_reduction="Negative mean of eligible crop means over complete active stereo windows")
+    if target_source == "vocals":
+        result.pop("peer_checkpoint_sha256")
+        result.update(version="vocal-physical-other-window-sdr-v1" if sdr_weight else "vocal-physical-other-mse-v1",
+                      role="frozen_inference_state", peer_state_sha256=hashes)
     return result
 
 
@@ -79,6 +85,8 @@ def windowed_other_sdr_loss(other, reference):
 
 
 class ResidualOtherLoss:
+    target_source = "bass"
+
     def __init__(self, weight, hashes, *, drums_checkpoint, vocals_checkpoint, device, sdr_weight=0.):
         self.specification = specification(weight, hashes, sdr_weight=sdr_weight)
         if not (weight or sdr_weight) or drums_checkpoint is None or vocals_checkpoint is None:
@@ -111,3 +119,44 @@ class ResidualOtherLoss:
         other = self._prediction(bass, mixture, reference, warmup_samples=warmup_samples, microbatch=microbatch)
         sdr, counts = windowed_other_sdr_loss(other, reference)
         return _normalized_error(other, mixture[..., warmup_samples:], reference), sdr, counts
+
+
+class VocalResidualOtherLoss(ResidualOtherLoss):
+    """Backpropagate physical Other through Vocals with authenticated, frozen Drums and filtered Bass."""
+    target_source = "vocals"
+
+    def __init__(self, weight, hashes, *, peers_file, device, sdr_weight=0.):
+        from .. import checkpoint
+        from ..bass_agreement import load_gate
+        from ..bass_agreement_training import children
+        from ..filtered_bass import FilteredBassSeparator
+        from ..peer_readout_training import read
+
+        self.specification = specification(weight, hashes, sdr_weight=sdr_weight, target_source=self.target_source)
+        self.weight, self.sdr_weight = float(weight), float(sdr_weight)
+        p = read(peers_file)
+        release, parent = children(p, "cpu")
+        gate = load_gate(p["filter"]["path"], p["filter"]["sha256"], "conditional", p["child_state_sha256"])
+        self.drums = release["drums"].eval().requires_grad_(False)
+        self.bass = FilteredBassSeparator(parent, gate).eval().requires_grad_(False)
+        if hashes != {k:checkpoint.state_sha256(m.state_dict()) for k,m in (("drums",self.drums),("bass",self.bass))}:
+            raise ValueError("The physical vocal loss requires the registered Drums and filtered Bass states")
+        self.drums.to(device)
+        self.bass.to(device)
+
+    def _prediction(self, vocals, mixture, reference, *, warmup_samples, microbatch):
+        from torch.nn import functional as F
+        if (vocals.ndim != 3 or vocals.shape[1] != 2 or vocals.shape != reference.shape
+                or reference.requires_grad or mixture.requires_grad or mixture.shape != (*vocals.shape[:2],vocals.shape[-1]+warmup_samples)
+                or mixture.device != vocals.device or reference.device != vocals.device):
+            raise ValueError("Require aligned stereo Vocals, mixture and detached Other reference")
+        fixed = []
+        with torch.no_grad():
+            for part in mixture.split(microbatch):
+                drums = render_scored_context(self.drums, part, warmup_samples=warmup_samples, carry_state=True).deployed[:,0]
+                bass = self.bass.render(F.pad(part,(0,128)))
+                start = warmup_samples + 128
+                if not torch.equal(bass.delayed_mixture[...,start:],part[...,warmup_samples:]):
+                    raise ValueError("Filtered Bass lost physical alignment during Vocal training")
+                fixed.append(drums + bass.deployed[:,0,:,start:])
+        return mixture[...,warmup_samples:] - (torch.cat(fixed) + vocals)
