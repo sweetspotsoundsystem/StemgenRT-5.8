@@ -18,6 +18,7 @@ import torch
 from stemgenrt import checkpoint as ck
 from stemgenrt.bass_mask_pilot import ARMS as MASK_ARMS, assemble_endpoint as assemble_mask_endpoint
 from stemgenrt.joint_residual_heads import RECIPE as JOINT_RECIPE, assemble_joint_endpoints
+from stemgenrt.joint_teacher_training import RECIPE as TEACHER_RECIPE, load_endpoint as load_teacher_endpoint
 from stemgenrt.bass_interpolation import interpolate_bass_emas
 from stemgenrt.bass_replicate_average import average_bass_replicates, average_bass_sampling_runs
 from stemgenrt.independent import IndependentStems, SOURCE_ORDER
@@ -59,6 +60,7 @@ def native_fixture(model, output, report, checkpoints):
         "balanced_sampling_average_inference": "Independent native PyTorch models with four matched Bass sampling endpoints, zero state, one graph flush and exact partial-EOF crop",
         "replicate_average_inference": "Independent native PyTorch models with averaged Bass replicates, zero state, one graph flush and exact partial-EOF crop",
         "paired_mask_inference": "Independent native PyTorch models with final trained Bass output heads, zero state, one graph flush and exact partial-EOF crop",
+        "joint_teacher_inference": "Native jointly trained heads with physical residual, zero state, one flush and exact EOF crop",
         "joint_mask_inference": "Independent native PyTorch specialists with jointly trained output heads, zero state, one graph flush and exact partial-EOF crop",
     }.get(bass_role, "Independent native PyTorch EMA models; zero state, one graph flush, exact partial-EOF crop")
     if "filter" in checkpoints.get("bass", {}):
@@ -91,6 +93,8 @@ def main():
                         help="Additional Bass checkpoint and digest for a two-stream fixed/alternating average; supply three times")
     parser.add_argument("--bass-mask-pilot", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
                         help="Final paired output-head checkpoint, digest and supervised or student arm")
+    parser.add_argument("--joint-teacher-heads", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
+                        help="Apply trained joint reference or distilled output heads to matching parents")
     parser.add_argument("--joint-residual-heads", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
                         help="Final three-specialist head checkpoint, digest and bass_only or all_stems arm")
     for source in SOURCE_ORDER[:3]:
@@ -112,6 +116,11 @@ def main():
         parser.error("Supply exactly three additional Bass sampling parents")
     if args.bass_mask_pilot is not None and args.bass_mask_pilot[2] not in MASK_ARMS:
         parser.error("Bass mask pilot arm must be supervised or student")
+    if args.joint_teacher_heads is not None:
+        if args.joint_teacher_heads[2] not in TEACHER_RECIPE.arms:
+            parser.error("Joint teacher arm must be reference or distilled")
+        if any(v is not None for v in (args.bass_mask_pilot, args.joint_residual_heads)):
+            parser.error("Choose a single trained output-head checkpoint")
     if args.joint_residual_heads is not None and args.joint_residual_heads[2] not in JOINT_RECIPE.arms:
         parser.error("Joint residual mask arm must be bass_only or all_stems")
     if sum(value is not None for value in (args.bass_replicate_checkpoint, args.bass_blend_parent,
@@ -177,6 +186,15 @@ def main():
             checkpoints[s] = {"role": "joint_mask_inference", "updates": provenance["updates"],
                 "parent_updates": child.provenance["parent_training_updates"], "total_updates": child.provenance["training_updates"],
                 "joint_training": provenance, "state_sha256": ck.state_sha256(child.state_dict())}
+    if args.joint_teacher_heads is not None:
+        path, digest, arm = args.joint_teacher_heads
+        trained = load_teacher_endpoint(torch.nn.ModuleDict(children), path, digest, arm)
+        for s, child in trained.items():
+            provenance = child.provenance["joint_teacher_heads"]
+            checkpoints[s] = {"role": "joint_teacher_inference", "updates": provenance["updates"],
+                "parent_updates": child.provenance["parent_training_updates"], "total_updates": child.provenance["training_updates"],
+                "starting_checkpoint": checkpoints[s], "joint_training": provenance, "state_sha256": ck.state_sha256(child.state_dict())}
+            children[s] = child
     gate = None
     if args.bass_agreement_gate is not None:
         from stemgenrt.bass_agreement import load_gate
