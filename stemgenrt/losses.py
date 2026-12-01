@@ -479,8 +479,12 @@ def accumulate_group(model, mixture, targets, *, group, microbatch, warmup_sampl
                  "Residual Other supervision requires the corresponding ordinary single-output group")
         other_reference = targets[:, SOURCE_NAMES.index("other"), :, warmup_samples:]
     targets, loss_target_source = model_targets(model, targets, target_source)
-    if targets.shape[1] == 1 and teacher:
-        raise ValueError("Single-output experiment has no online teacher")
+    if teacher and targets.shape[1] == 1:
+        if (target_source != "vocals" or not isinstance(teacher_targets, torch.Tensor)
+                or teacher_targets.ndim != 4 or teacher_targets.shape[1] != len(SOURCE_NAMES)):
+            raise ValueError("Independent Vocals requires the complete ordered teacher source tensor")
+        index = source_index(target_source)
+        teacher_targets = teacher_targets[:, index:index + 1]
     if teacher:
         if group != "ordinary":
             raise ValueError("Teacher supervision is ordinary-only")
@@ -536,10 +540,10 @@ def accumulate_group(model, mixture, targets, *, group, microbatch, warmup_sampl
         reference = targets[..., warmup_samples:]
         term = teacher_contribution(deployed, teacher_targets, reference, mixture[..., warmup_samples:],
                                     prepare_reduction(reference), target_source=loss_target_source)
-        value = terms.total + teacher * term.total
+        value = value + teacher * term.total
         if not bool(torch.isfinite(value)):
             raise FloatingPointError("Nonfinite combined ordinary teacher loss")
-        details = {"teacher_coefficient": teacher, "teacher_loss_unweighted": float(term.total.detach())}
+        details.update(teacher_coefficient=teacher, teacher_loss_unweighted=float(term.total.detach()))
         del term
     if group == "auxiliary":
         details = {
