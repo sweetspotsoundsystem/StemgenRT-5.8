@@ -1,0 +1,7 @@
+# Single-pass vocal polarity calibration
+
+The short-analysis vocal encoder receives real, imaginary and log-magnitude features for both channels. Under a joint polarity reversal, its real and imaginary inputs change sign. The complex mask multiplies the original mixture spectrum. Removing the two signed encoder inputs makes the mask invariant and the vocal waveform reverse with the mixture. A trailing magnitude analysis, when present, uses its original weights.
+
+The trainer evaluates five shared attenuation strengths from zero to one on artist-disjoint fitting music with known stem references. Each training corpus has equal weight. It maximizes the average change in ordinary vocal and residual Other SDR subject to the isolation, absence and spectral-error constraints recorded in the plan. Each fitted artist measurement can be resumed independently. The weights file seals the artist observations, fitted strength and the states of all three specialists. The full attenuation is also retained as an exact-symmetry diagnostic.
+
+Run `scripts/fit_vocal_polarity.py` with the plan, its SHA-256 and an output directory. Run the `observe` stage for the fitting panel, then `fit`, then `observe` for the transfer and development panels, followed by `report`. The inference exporter accepts `--vocal-polarity-encoder WEIGHTS SHA256 fitted` or `exact` together with the original vocal and Drums checkpoints and the matching filtered Bass. The deployed vocal uses the original network dimensions, state shapes and hop size.
