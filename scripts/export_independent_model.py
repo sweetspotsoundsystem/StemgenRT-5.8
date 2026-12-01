@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export authenticated independent EMA models and native plugin parity fixtures.
 
-The output is experimental. A matching 13-state host is required. Distribute
+The output is experimental. Use the state inventory recorded in model.json. Distribute
 the matching source package, including training, with any candidate handoff.
 """
 import argparse
@@ -61,7 +61,9 @@ def native_fixture(model, output, report, checkpoints):
         "paired_mask_inference": "Independent native PyTorch models with final trained Bass output heads, zero state, one graph flush and exact partial-EOF crop",
         "joint_mask_inference": "Independent native PyTorch specialists with jointly trained output heads, zero state, one graph flush and exact partial-EOF crop",
     }.get(bass_role, "Independent native PyTorch EMA models; zero state, one graph flush, exact partial-EOF crop")
-    if getattr(model, "bass_gate", None) is not None:
+    if "filter" in checkpoints.get("bass", {}):
+        reference = "Native PyTorch specialists with the trained Bass correction, carried gain and stereo FIR history"
+    elif getattr(model, "bass_gate", None) is not None:
         reference = "Native PyTorch specialists with a fitted hop-local Bass correction and physical residual Other"
     write(output / "independent-pytorch.json", {
         "format": "SGRTG001: LE uint32 case count, then LE uint32 frames, input[2,T], deployed[4,2,T] LE float32",
@@ -79,7 +81,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expected-updates", type=int, required=True)
     parser.add_argument("--bass-agreement-gate", nargs=3, metavar=("WEIGHTS", "SHA256", "ARM"),
-                        help="Apply an authenticated conditional or scalar fitted hop-level Bass correction")
+                        help="Apply an authenticated conditional, scalar, or filtered fitted Bass correction")
     parser.add_argument("--bass-blend-parent", type=Path, help="Frozen Bass EMA that initialized the continuation")
     parser.add_argument("--bass-blend-parent-sha256", help="Expected SHA-256 of the parent Bass checkpoint")
     parser.add_argument("--bass-trained-fraction", type=float, help="Fraction of the continuation in the parameter interpolation")
@@ -179,8 +181,17 @@ def main():
     if args.bass_agreement_gate is not None:
         from stemgenrt.bass_agreement import load_gate
         path, digest, role = args.bass_agreement_gate
-        gate = load_gate(path, digest, role, {s: r["state_sha256"] for s, r in checkpoints.items()})
-        checkpoints["bass"]["agreement_gate"] = {"weights_sha256": digest, "arm": role, **gate.specification()}
+        fitted_role = "conditional" if role == "filtered" else role
+        fitted = load_gate(path, digest, fitted_role, {s: r["state_sha256"] for s, r in checkpoints.items()})
+        checkpoints["bass"]["agreement_gate"] = {"weights_sha256": digest, "arm": role, **fitted.specification()}
+        if role == "filtered":
+            from stemgenrt.filtered_bass import FilteredBassSeparator
+            children["bass"] = FilteredBassSeparator(children["bass"], fitted)
+            checkpoints["bass"]["base_state_sha256"] = checkpoints["bass"]["state_sha256"]
+            checkpoints["bass"]["state_sha256"] = ck.state_sha256(children["bass"].state_dict())
+            checkpoints["bass"]["filter"] = children["bass"].correction.specification()
+        else:
+            gate = fitted
     model = IndependentStems(**children, bass_gate=gate)
     args.output.mkdir(parents=True)
     report = export_fp32(model, args.output / "model.onnx")
