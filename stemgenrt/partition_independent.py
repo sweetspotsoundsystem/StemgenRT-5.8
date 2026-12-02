@@ -120,7 +120,7 @@ def partition_model(source, destination):
     onnx.checker.check_model(model)
     metadata = {item.key:item.value for item in model.metadata_props}
     description = json.loads(metadata.get("stemgenrt.experimental","{}"))
-    if "bounded_readout" in description.get("architecture",{}):
+    if {"bounded_readout","context_readout"}.intersection(description.get("architecture",{})):
         raise ValueError("The bounded multi-source readout requires execution of the combined graph")
     if any(t.data_location == TensorProto.EXTERNAL for t in model.graph.initializer):
         raise ValueError('Require a self-contained parent')

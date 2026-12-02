@@ -67,6 +67,8 @@ def native_fixture(model, output, report, checkpoints):
         reference = "Native PyTorch specialists with the trained Bass correction, carried gain and stereo FIR history"
     elif getattr(model, "bass_gate", None) is not None:
         reference = "Native PyTorch specialists with a fitted hop-local Bass correction and physical residual Other"
+    if getattr(model,"context_readout",None) is not None:
+        reference = "Native PyTorch causal waveform correction with physical output alignment and six preceding mixture hops"
     write(output / "independent-pytorch.json", {
         "format": "SGRTG001: LE uint32 case count, then LE uint32 frames, input[2,T], deployed[4,2,T] LE float32",
         "fixture_sha256": ck.file_sha256(path), "generator_sha256": ck.file_sha256(__file__),
@@ -117,6 +119,8 @@ def main():
                         help="Apply a fitted vocal continuation average after preparing the registered Bass and Drums")
     parser.add_argument("--vocal-continuation", action="append", nargs=3, metavar=("RECIPE", "CHECKPOINT", "SHA256"),
                         help="A full training endpoint used by the fitted vocal average; supply all four recipes")
+    parser.add_argument("--context-readout", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
+                        help="Load the authenticated current-hop or causal-context waveform readout")
     parser.add_argument("--bounded-readout", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
                         help="Apply a GPU-fitted shared or subband bounded readout to its three original peers")
     parser.add_argument("--joint-teacher-heads", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
@@ -401,16 +405,23 @@ def main():
                 "starting_checkpoint":checkpoints[source]}
             children[source]=child
     readout=None
-    if args.bounded_readout:
-        from stemgenrt import bounded_readout
-        path,digest,arm=args.bounded_readout
+    context=None
+    if args.bounded_readout and args.context_readout:
+        parser.error("Choose one shared Bass and Vocal readout")
+    if args.bounded_readout or args.context_readout:
+        from stemgenrt import bounded_readout,context_readout
+        path,digest,arm=args.bounded_readout or args.context_readout
         peers={s:ck.state_sha256(c.state_dict()) for s,c in children.items()}
         if gate is not None:
-            parser.error("The bounded readout requires the embedded filtered Bass peer")
-        readout=bounded_readout.deploy(path,digest,arm,peers)
+            parser.error("The selected output readout requires the embedded filtered Bass peer")
+        if args.bounded_readout:
+            readout=bounded_readout.deploy(path,digest,arm,peers)
+        else:
+            context=context_readout.deploy(path,digest,arm,peers)
+        active=readout if readout is not None else context
         for s in ("bass","vocals"):
-            checkpoints[s]["shared_output_readout"]=readout.specification()
-    model = IndependentStems(**children, bass_gate=gate, bounded_readout=readout)
+            checkpoints[s]["shared_output_readout"]=active.specification()
+    model = IndependentStems(**children,bass_gate=gate,bounded_readout=readout,context_readout=context)
     args.output.mkdir(parents=True)
     report = export_fp32(model, args.output / "model.onnx")
     write(args.output / "model.json", report)

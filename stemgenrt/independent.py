@@ -11,6 +11,7 @@ from torch import nn
 from ._model.dsp import require
 from .bass_agreement import BassAgreementGate
 from .bounded_readout import BoundedReadout
+from .context_readout import ContextReadout, HISTORY
 from .model import ModelOutput
 
 SOURCE_ORDER = ("drums", "bass", "vocals", "other")
@@ -27,7 +28,7 @@ class IndependentStems(nn.Module):
     graph_alignment_samples = 128
     flush_hops = 1
 
-    def __init__(self, *, drums, bass, vocals, bass_gate=None, bounded_readout=None):
+    def __init__(self, *, drums, bass, vocals, bass_gate=None, bounded_readout=None, context_readout=None):
         super().__init__()
         children = (drums, bass, vocals)
         require(len({id(m) for m in children}) == 3, "Require three independent models")
@@ -43,6 +44,10 @@ class IndependentStems(nn.Module):
             require(not any(module.training for module in model.modules()), "Evaluate frozen models in eval mode")
         require(bass_gate is None or type(bass_gate) is BassAgreementGate, "Invalid optional Bass agreement gate")
         require(bounded_readout is None or type(bounded_readout) is BoundedReadout, "Invalid bounded output readout")
+        if context_readout is not None:
+            require(type(context_readout) is ContextReadout and bounded_readout is None, "Require one output readout")
+            require(vocals.history_samples >= HISTORY+128, "Require six preceding aligned mixture hops")
+        self.context_readout = context_readout
         self.bounded_readout = bounded_readout
         self.bass_gate = bass_gate
         self.drums, self.bass, self.vocals = children
@@ -61,6 +66,8 @@ class IndependentStems(nn.Module):
             result.update(version="independent-dbv-bass-agreement-gate-v1", bass_agreement=self.bass_gate.specification())
         if self.bounded_readout is not None:
             result.update(version="independent-bounded-bass-vocal-v1", bounded_readout=self.bounded_readout.specification())
+        if self.context_readout is not None:
+            result.update(version="independent-context-bass-vocal-v1",context_readout=self.context_readout.specification())
         return result
 
     def initial_state(self, batch_size, *, device=None):
@@ -80,6 +87,9 @@ class IndependentStems(nn.Module):
             bass = self.bass_gate(physical, bass)
         if self.bounded_readout is not None:
             bass, vocals = self.bounded_readout(physical, drums, bass, vocals)
+        if self.context_readout is not None:
+            history=state.vocals.audio_history[..., -(HISTORY+128):-128]
+            bass,vocals=self.context_readout(physical,drums,bass,vocals,history)
         other = physical - ((drums + bass) + vocals)
         estimates = torch.stack((drums, bass, vocals, other), 1)
         return ModelOutput(estimates, estimates, estimates, torch.zeros_like(estimates), physical,
@@ -96,6 +106,10 @@ class IndependentStems(nn.Module):
             result["parameters"] += self.bounded_readout.coefficients.numel()
             result["bounded_readout_additional_states"] = 0
             result["bounded_readout_pointwise_cost_measured"] = False
+        if self.context_readout is not None:
+            result["parameters"] += sum(p.numel() for p in self.context_readout.parameters())
+            result["context_readout_additional_states"] = 0
+            result["context_readout_runtime_measured"] = False
         if self.bass_gate is not None:
             result["gate_coefficients"] = self.bass_gate.coefficients.numel()
             result["gate_additional_recurrent_state"] = 0
