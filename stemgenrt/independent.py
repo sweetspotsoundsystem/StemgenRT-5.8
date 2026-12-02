@@ -10,6 +10,7 @@ from torch import nn
 
 from ._model.dsp import require
 from .bass_agreement import BassAgreementGate
+from .bounded_readout import BoundedReadout
 from .model import ModelOutput
 
 SOURCE_ORDER = ("drums", "bass", "vocals", "other")
@@ -26,7 +27,7 @@ class IndependentStems(nn.Module):
     graph_alignment_samples = 128
     flush_hops = 1
 
-    def __init__(self, *, drums, bass, vocals, bass_gate=None):
+    def __init__(self, *, drums, bass, vocals, bass_gate=None, bounded_readout=None):
         super().__init__()
         children = (drums, bass, vocals)
         require(len({id(m) for m in children}) == 3, "Require three independent models")
@@ -41,6 +42,8 @@ class IndependentStems(nn.Module):
                     "Independent models must have the same physical alignment")
             require(not any(module.training for module in model.modules()), "Evaluate frozen models in eval mode")
         require(bass_gate is None or type(bass_gate) is BassAgreementGate, "Invalid optional Bass agreement gate")
+        require(bounded_readout is None or type(bounded_readout) is BoundedReadout, "Invalid bounded output readout")
+        self.bounded_readout = bounded_readout
         self.bass_gate = bass_gate
         self.drums, self.bass, self.vocals = children
         self.register_buffer("output_source_scales", torch.ones(4))
@@ -56,6 +59,8 @@ class IndependentStems(nn.Module):
 
         if self.bass_gate is not None:
             result.update(version="independent-dbv-bass-agreement-gate-v1", bass_agreement=self.bass_gate.specification())
+        if self.bounded_readout is not None:
+            result.update(version="independent-bounded-bass-vocal-v1", bounded_readout=self.bounded_readout.specification())
         return result
 
     def initial_state(self, batch_size, *, device=None):
@@ -73,6 +78,8 @@ class IndependentStems(nn.Module):
         drums, bass, vocals = (r.deployed[:, 0] for r in results)
         if self.bass_gate is not None:
             bass = self.bass_gate(physical, bass)
+        if self.bounded_readout is not None:
+            bass, vocals = self.bounded_readout(physical, drums, bass, vocals)
         other = physical - ((drums + bass) + vocals)
         estimates = torch.stack((drums, bass, vocals, other), 1)
         return ModelOutput(estimates, estimates, estimates, torch.zeros_like(estimates), physical,
@@ -85,6 +92,10 @@ class IndependentStems(nn.Module):
                    ("parameters", "dense_macs_per_hop", "dense_macs_per_second", "persistent_state_bytes_fp32")},
                 "excludes": ["FFT", "normalization", "pointwise operations", "copies", "bias additions"],
                 "measured_runtime": False}
+        if self.bounded_readout is not None:
+            result["parameters"] += self.bounded_readout.coefficients.numel()
+            result["bounded_readout_additional_states"] = 0
+            result["bounded_readout_pointwise_cost_measured"] = False
         if self.bass_gate is not None:
             result["gate_coefficients"] = self.bass_gate.coefficients.numel()
             result["gate_additional_recurrent_state"] = 0
