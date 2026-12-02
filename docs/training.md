@@ -520,3 +520,11 @@ records to `stemgenrt.bass_sampling_eval.compare_bass_sampling_averages`.
 It reports each paired difference and the gain over the mean of the two
 within-schedule scores. Its joint score gives equal weight to ordinary Bass
 and residual Other SDR within each song.
+
+## Fitting the drum waveform decoder
+
+The drum specialist adds 256 gated waveform basis functions to its spectral estimate. A calibration can learn a gain between 0.5 and 1.5 on each decoder column. The matched control learns one shared gain. The fitted gains are folded into the existing decoder weights, so the streaming model keeps its learned recurrent states, hop size and overlap synthesis.
+
+Use `scripts/train_drum_waveform_gains.py` with the registered plan, its SHA-256 and an allocated output directory. Run `statistics` on the fitting artists, then `fit`. Each fitting record stores checksummed sufficient statistics for resumption. Both fits minimize the same artist- and corpus-balanced regularized squared-error objective on ordinary Drums, physical Other, quiet backing, isolated Drums and absent Drums. One addressed sample per hop and both channels contribute to fitting. The scoring stages use the full waveforms.
+
+Run `score --panel transfer` and `score --panel development`, then `report`. The plan contains artist-disjoint panels, authenticated source and data paths, the original Drums and Vocals, and the fitted Bass peer. Supply `--drum-waveform-gains WEIGHTS SHA256 basis` or `scalar` to the independent model exporter with the same three starting peers and filtered Bass configuration.
