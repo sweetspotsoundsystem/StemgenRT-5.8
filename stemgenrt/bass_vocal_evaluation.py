@@ -16,10 +16,11 @@ CONTRASTS=(("coupled","parent"),("separate","parent"),("coupled","separate"))
 @torch.inference_mode()
 def measure(p,models,artists,item,roles,seen):
     warm=p["warmup_samples"];track=artists[item["id"]];check_track(track,item)
-    error=torch.zeros(len(roles),len(METRICS),dtype=torch.float64);signal=torch.zeros(8,dtype=torch.float64)
-    active=torch.zeros(3,dtype=torch.int64);hann=torch.hann_window(2048,periodic=True,dtype=torch.float64)
+    device=next(models[2].parameters()).device
+    error=torch.zeros(len(roles),len(METRICS),dtype=torch.float64,device=device);signal=torch.zeros(8,dtype=torch.float64,device=device)
+    active=torch.zeros(3,dtype=torch.int64,device=device);hann=torch.hann_window(2048,periodic=True,dtype=torch.float64,device=device)
     for offset in item["offsets"]:
-        allowed(p);w=read_audio(track,offset,p,seen);m,b,v,o=(w[k] for k in ("mixture","bass","vocals","other"))
+        allowed(p);w=read_audio(track,offset,p,seen);m,b,v,o=(w[k].to(device) for k in ("mixture","bass","vocals","other"))
         audio=torch.stack((m,b+.25*(m-b),b,v,m-b,m-v))
         mix=audio[...,warm:];targets=torch.stack((b,v,o,.25*o,b,v,torch.zeros_like(b),torch.zeros_like(v)))[...,warm:].double()
         power=targets.square().sum((1,2));power[6:]=mix[4:].double().square().sum((1,2));signal+=power
@@ -44,10 +45,13 @@ def collect(p,digest,out,models,panel,shard):
     if panel=="development":
         ref=p["valid"];manifest=data.load_manifest(ref["path"],expected_split="valid",expected_sha256=ref["sha256"],verify_audio_hashes=False)
         artists={t.track_id:t for t in manifest.tracks}
-    folder=out/panel/"cpu";folder.mkdir(parents=True,exist_ok=True);seen=set();h=sha(end)
+    device=p.get("score_device","cpu")
+    if next(parent.parameters()).device.type!=device:raise ValueError("Measurement device differs from the plan")
+    folder=out/panel/device;folder.mkdir(parents=True,exist_ok=True);seen=set();h=sha(end)
     for i,item in enumerate(p[panel]):
         if i%shard[1]!=shard[0]:continue
         allowed(p);f=folder/f"{i:03d}.json";identity=dict(item,plan_sha256=digest,endpoint_sha256=h)
+        if "score_device" in p:identity["device"]=device
         with record_lock(f.with_suffix(".lock")):
             if f.exists():
                 if any(read(f).get(k)!=v for k,v in identity.items()):raise ValueError("A different artist or trained pair was already scored")
@@ -64,11 +68,12 @@ def effects(row,a,b):
 
 
 def report(p,digest,out):
-    end=sha(out/"endpoint.json");panels={};files={}
+    end=sha(out/"endpoint.json");panels={};files={};device=p.get("score_device","cpu")
     for panel in ("transfer","development"):
         rows=[]
         for i,item in enumerate(p[panel]):
-            f=out/panel/"cpu"/f"{i:03d}.json";r=read(f)
+            f=out/panel/device/f"{i:03d}.json";r=read(f)
+            if "score_device" in p and r.get("device")!=device:raise ValueError("Artist measurement device differs")
             if any(r.get(k)!=v for k,v in dict(item,plan_sha256=digest,endpoint_sha256=end).items()):raise ValueError("Unknown held recording")
             files[panel+"/"+f.name]=sha(f)
             if min(r["active"])>0:rows.append(r)
@@ -89,5 +94,5 @@ def report(p,digest,out):
                 matched=matched["mean_db"][2]>0 and matched["ci95_bass_vocal_other_joint"][0][3]>0)
         panels[panel]={"counts":counts,"active":len(rows),"effects":comparisons,"checks":checks}
     passed=all(bool(x["effects"]) and all(x["checks"].values()) for x in panels.values())
-    save(out/"result-cpu.json",{"plan_sha256":digest,"endpoint_sha256":end,"panels":panels,"files":files,
+    save(out/("result-"+device+".json"),{"device":device,"plan_sha256":digest,"endpoint_sha256":end,"panels":panels,"files":files,
                                "metrics":list(METRICS),"qualifies":{"coupled":passed}})

@@ -11,7 +11,7 @@ from torch import nn
 
 from . import bass_mask_pilot as paired, bass_vocal_coupling as method, checkpoint
 from .joint_residual_training import check_track, read_audio
-from .joint_teacher_training import configure
+from .joint_teacher_training import configure, runtime
 from .mask_teacher_training import render
 from .peer_readout_training import allowed, read, record_lock, save, sha
 from .vocal_symmetry_training import systems
@@ -72,6 +72,27 @@ def validate(p,digest,plan):
         raise ValueError("Unbalanced native and remixed training addresses")
 
 
+def training_device(p):
+    if p.get("fit_device") != "cuda" or not torch.cuda.is_available() or torch.cuda.device_count() != 1:
+        raise ValueError("Paired research training requires a CUDA plan and one available GPU")
+    return "cuda"
+
+
+def check_runtime(p, digest, out, *, create):
+    device = training_device(p)
+    identity = {"plan_sha256": digest, "runtime": runtime(device), "parents": p["peers"]}
+    if identity["runtime"] != p["training_runtime"]:
+        raise ValueError("CUDA training environment differs from the registered runtime")
+    file = out/"fit-identity.json"
+    if file.is_file():
+        if read(file) != identity:
+            raise ValueError("The saved training environment differs")
+    elif create and not (out/"paired.pt").exists():
+        save(file, identity)
+    else:
+        raise ValueError("Missing the checkpoint's CUDA training identity")
+
+
 def parent_pair(models):
     return nn.ModuleDict({"bass":models[3],"vocals":models[4]}).eval().requires_grad_(False)
 
@@ -93,6 +114,10 @@ def materialize(p,models,items,address,seen):
 def update(p,models,parents,students,opts,items,address,seen):
     warm=p["warmup_samples"]
     audio,bt,vt,ot,identity=materialize(p,models,items,address,seen)
+    device = next(parents.parameters()).device
+    if device.type != "cuda" or p.get("fit_device") != "cuda":
+        raise ValueError("Bass and Vocals optimizer updates require CUDA model parameters")
+    audio,bt,vt,ot=(tensor.to(device) for tensor in (audio,bt,vt,ot))
     with torch.no_grad():
         pb,pv=method.emit(parents,audio,warm)
         drums=render(models[2],audio[:2],warm)
@@ -109,9 +134,14 @@ def update(p,models,parents,students,opts,items,address,seen):
         for stem in method.STEMS:
             head=model["bass"].base.backbone.mask_heads if stem=="bass" else model["vocals"].backbone.mask_heads
             grad[stem]=float(torch.nn.utils.clip_grad_norm_(head.parameters(),1.,error_if_nonfinite=True))
+        params = tuple(method.head_parameters(model).values())
+        if loss.device != device or any(v.device != device or v.grad is None or v.grad.device != device for v in params):
+            raise RuntimeError("An objective, trainable parameter or gradient left the registered GPU")
         opt.step()
+        if any(v.device != device for state in opt.state.values() for v in state.values()):
+            raise RuntimeError("Adam state left the registered GPU")
         metrics[arm]={"loss":float(loss.detach()),"cross_term_normalized":cross,"gradient_norms":grad}
-    return {"address":address,"audio":identity,"arms":metrics}
+    return {"address":address,"audio":identity,"arms":metrics,"training_device":str(device)}
 
 
 def signatures(students,opts):
@@ -146,12 +176,13 @@ def first_checkpoint(path,dst):
 
 
 def fit(p,digest,out,models,stop_after):
+    check_runtime(p,digest,out,create=True)
     parents=parent_pair(models);initial=checkpoint.state_sha256(parents.state_dict())
-    students,opts=paired.new_students(parents,**OPTIONS,learning_rate=method.LR)
+    students,opts=paired.new_students(parents,**OPTIONS,learning_rate=method.LR,capturable=True)
     path=out/"paired.pt";history=[];seen=set();items={r["id"]:r for r in p["fit"]}
     if path.exists():
         history=paired.restore_students(path,students,opts,plan_sha256=digest,target=method.RECIPE.targets[0],
-            parents=p["peers"],base_state_sha256=initial,schedule=p["schedule"],**OPTIONS,learning_rate=method.LR)
+            parents=p["peers"],base_state_sha256=initial,schedule=p["schedule"],**OPTIONS,learning_rate=method.LR,runtime_device="cuda")
         print("Restored both Adam optimizers at",len(history),flush=True)
         if len(history)==1:first_checkpoint(path,out/"step-one.pt")
         if len(history)==2:
@@ -177,25 +208,26 @@ def fit(p,digest,out,models,stop_after):
         states={s:checkpoint.state_sha256(loaded[s].state_dict()) for s in method.STEMS}
         assert states=={s:checkpoint.state_sha256(students[arm][s].state_dict()) for s in method.STEMS}
         arms[arm]=states
-    eq={"plan_sha256":digest,"checkpoint_sha256":h,"step_one_sha256":sha(out/"step-one.pt"),"steps":len(history),
+    eq={"device":"cuda","runtime_sha256":sha(out/"fit-identity.json"),"plan_sha256":digest,"checkpoint_sha256":h,"step_one_sha256":sha(out/"step-one.pt"),"steps":len(history),
         "original_clips":sum(r["address"]["donor"] is None for r in history),"remixed_clips":sum(r["address"]["donor"] is not None for r in history),"arms":arms}
     if (out/"endpoint.json").exists() and read(out/"endpoint.json")!=eq:raise ValueError("Sealed Bass and Vocal states changed")
     save(out/"endpoint.json",eq)
 
 
 def replay(p,digest,out,models):
-    parents=parent_pair(models);students,opts=paired.new_students(parents,**OPTIONS,learning_rate=method.LR)
+    check_runtime(p,digest,out,create=False)
+    parents=parent_pair(models);students,opts=paired.new_students(parents,**OPTIONS,learning_rate=method.LR,capturable=True)
     first=out/"step-one.pt";sealed=read(out/"endpoint.json")
     if sha(first)!=sealed["step_one_sha256"]:raise ValueError("Changed first optimizer checkpoint")
     history=paired.restore_students(first,students,opts,plan_sha256=digest,target=method.RECIPE.targets[0],
         parents=p["peers"],base_state_sha256=checkpoint.state_sha256(parents.state_dict()),schedule=p["schedule"],
-        **OPTIONS,learning_rate=method.LR)
+        **OPTIONS,learning_rate=method.LR,runtime_device="cuda")
     if len(history)!=1:raise ValueError("A real first-update checkpoint is required for replay")
     rec=update(p,models,parents,students,opts,{r["id"]:r for r in p["fit"]},p["schedule"][1],set())
     second=read(out/"step-two.json")
     if (second["plan_sha256"]!=digest or rec!=second["update"] or signatures(students,opts)!=second["states"]):
         raise ValueError("Bass/Vocals waveforms, gradients, trained weights or Adam moments changed at restart")
-    save(out/"recovery-verification.json",{"plan_sha256":digest,"first_sha256":sha(first),"second_update_exact":True,
+    save(out/"recovery-verification.json",{"device":"cuda","plan_sha256":digest,"first_sha256":sha(first),"second_update_exact":True,
          "states":second["states"],"input_sha256":rec["audio"]["waveforms_and_targets_sha256"]})
 
 
@@ -206,10 +238,13 @@ def main():
     ap.add_argument("--shard",nargs=2,type=int,default=(0,1));a=ap.parse_args();p=read(a.plan);validate(p,a.sha256,a.plan)
     if (a.stage=="score")!=(a.panel is not None) or not 0<=a.shard[0]<a.shard[1]:ap.error("Invalid panel or shard")
     if not 1<=a.stop_after<=method.STEPS or (a.stage!="fit" and a.stop_after!=method.STEPS) or a.stage!="score" and tuple(a.shard)!=(0,1):ap.error("Invalid stage options")
-    allowed(p);configure(p["seed"],"cpu");a.output.mkdir(exist_ok=True,parents=True)
+    allowed(p)
+    device = training_device(p) if a.stage in ("fit","replay") else p.get("score_device","cpu")
+    if device not in ("cuda","cpu"):ap.error("Unknown measurement device")
+    configure(p["seed"],device);a.output.mkdir(exist_ok=True,parents=True)
     from . import bass_vocal_evaluation as evaluation
     if a.stage=="report":evaluation.report(p,a.sha256,a.output);return
-    models=systems(p,"cpu")
+    models=systems(p,device)
     if a.stage=="fit":
         with record_lock(a.output/"fit.lock"):fit(p,a.sha256,a.output,models,a.stop_after)
     elif a.stage=="replay":replay(p,a.sha256,a.output,models)

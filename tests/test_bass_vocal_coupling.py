@@ -82,3 +82,14 @@ def test_vocal_donor_schedule_is_artist_disjoint_and_uses_every_crop_twice():
     assert set(native)=={(r["id"],r["offset"]) for r in swapped}=={(r["donor"]["id"],r["donor"]["offset"]) for r in swapped}
     assert all(r["id"]!=r["donor"]["id"] and r["id"][0]==r["donor"]["id"][0] for r in swapped)
     assert set(sum(r["guard"]==g for r in schedule) for g in ("bass_solo","bass_absent","vocals_solo","vocals_absent"))=={16}
+
+
+def test_training_requires_a_registered_available_gpu(monkeypatch):
+    from stemgenrt.bass_vocal_training import training_device
+    monkeypatch.setattr(torch.cuda,"is_available",lambda:True)
+    monkeypatch.setattr(torch.cuda,"device_count",lambda:1)
+    assert training_device({"fit_device":"cuda"})=="cuda"
+    for plan in ({},{"fit_device":"cpu"}):
+        with pytest.raises(ValueError,match="CUDA"):training_device(plan)
+    monkeypatch.setattr(torch.cuda,"is_available",lambda:False)
+    with pytest.raises(ValueError,match="CUDA"):training_device({"fit_device":"cuda"})

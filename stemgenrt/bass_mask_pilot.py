@@ -28,7 +28,7 @@ def mask_parameters(model):
     return {name: param for name, param in model.named_parameters() if name.startswith("backbone.mask_heads.")}
 
 
-def new_students(parent, *, recipe=BASS_RECIPE, parameters=mask_parameters, learning_rate=LR):
+def new_students(parent, *, recipe=BASS_RECIPE, parameters=mask_parameters, learning_rate=LR, capturable=False):
     models, optimizers = {}, {}
     for arm in recipe.arms:
         model = copy.deepcopy(parent).eval().requires_grad_(False)
@@ -36,7 +36,7 @@ def new_students(parent, *, recipe=BASS_RECIPE, parameters=mask_parameters, lear
         for param in params.values():
             param.requires_grad_(True)
         models[arm] = model
-        optimizers[arm] = torch.optim.Adam(params.values(), lr=learning_rate, foreach=False)
+        optimizers[arm] = torch.optim.Adam(params.values(), lr=learning_rate, foreach=False, capturable=capturable)
     return models, optimizers
 
 
@@ -73,15 +73,19 @@ def mask_loss(estimates, truth, scales, teacher_pair=None):
     return .4 * normalized[:2].sum() + .1 * normalized[2:].sum()
 
 
-def validated_payload(payload, *, plan_sha256=None, runtime=False, recipe=BASS_RECIPE, learning_rate=LR):
+def validated_payload(payload, *, plan_sha256=None, runtime=False, recipe=BASS_RECIPE, learning_rate=LR, runtime_device="cpu"):
     if (payload.get("schema") != recipe.schema or tuple(payload["arms"]) != recipe.arms
             or payload["target"] not in recipe.targets
             or not 0 < payload["step"] <= payload["steps"] or len(payload["history"]) != payload["step"]
             or plan_sha256 is not None and payload["plan_sha256"] != plan_sha256):
         raise ValueError("Paired training checkpoint identity or cursor differs")
-    if runtime and (payload["torch_version"] != str(torch.__version__) or payload["numpy_version"] != np.__version__
-                    or torch.cuda.is_initialized() or torch.get_num_threads() != 1):
-        raise ValueError("Exact recovery requires the original single-thread CPU runtime")
+    if runtime:
+        is_cuda = runtime_device == "cuda"
+        if (runtime_device not in ("cpu", "cuda") or payload["torch_version"] != str(torch.__version__)
+                or payload["numpy_version"] != np.__version__ or torch.get_num_threads() != 1
+                or torch.cuda.is_initialized() != is_cuda or len(payload["rng"]["cuda"]) != int(is_cuda)
+                or is_cuda and (torch.cuda.device_count() != 1 or payload["backend"] != checkpoint._backend_state())):
+            raise ValueError("Exact recovery requires the original numerical runtime and device")
     for arm in recipe.arms:
         store = payload["arms"][arm]
         if checkpoint.state_sha256(store["parameters"]) != store["state_sha256"]:
@@ -92,7 +96,8 @@ def validated_payload(payload, *, plan_sha256=None, runtime=False, recipe=BASS_R
         indices = list(range(len(store["parameters"])))
         if (list(states) != indices or len(groups) != 1 or groups[0]["params"] != indices
                 or groups[0]["lr"] != learning_rate or tuple(groups[0]["betas"]) != (.9, .999)
-                or groups[0]["eps"] != 1e-8 or groups[0]["weight_decay"] != 0):
+                or groups[0]["eps"] != 1e-8 or groups[0]["weight_decay"] != 0
+                or runtime and runtime_device == "cuda" and not groups[0].get("capturable", False)):
             raise ValueError("Bass head Adam configuration differs")
         for i, p in zip(indices, store["parameters"].values(), strict=True):
             state = states[i]
@@ -130,9 +135,9 @@ def apply_heads(model, saved, *, parameters=mask_parameters):
 
 
 def restore_students(path, models, optimizers, *, plan_sha256, target, parents, base_state_sha256, schedule,
-                     recipe=BASS_RECIPE, parameters=mask_parameters, learning_rate=LR):
+                     recipe=BASS_RECIPE, parameters=mask_parameters, learning_rate=LR, runtime_device="cpu"):
     saved = validated_payload(torch.load(path, map_location="cpu", weights_only=True),
-                              plan_sha256=plan_sha256, runtime=True, recipe=recipe, learning_rate=learning_rate)
+                              plan_sha256=plan_sha256, runtime=True, recipe=recipe, learning_rate=learning_rate, runtime_device=runtime_device)
     if (saved["base_state_sha256"] != base_state_sha256 or saved["parents"] != parents
             or saved["target"] != target or saved["steps"] != len(schedule)
             or [r["address"] for r in saved["history"]] != schedule[:saved["step"]]):
