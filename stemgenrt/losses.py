@@ -442,6 +442,11 @@ def policy(*, extra_ordinary_primary_sdr_weight=0., teacher_coefficient=0., targ
                       residual_other_sdr_weight=residual_other_sdr_weight, residual_other_weight=residual_other_weight,
                       loss="Bass objective plus weighted ordinary residual Other error and negative active-window SDR",
                       frozen_peer_roles=["drums EMA", "vocals EMA"], production_recipe_selected=False)
+    if (residual_other_weight or residual_other_sdr_weight) and target_source == "vocals":
+        version = "vocal-physical-other-window-sdr-v1" if residual_other_sdr_weight else "vocal-physical-other-mse-v1"
+        result.update(version=version, residual_other_version=version,
+                      loss="Vocal objective plus ordinary physical residual Other supervision with frozen peers",
+                      frozen_peer_roles=["drums EMA","filtered Bass"], production_recipe_selected=False)
     if release_margin_weight or release_margin_solo_multiplier != 1. or type(release_margin_solo_multiplier) is bool:
         from ._losses.release_margin import SOLO_VERSION, VERSION as margin_version, validate_solo_multiplier
         multiplier = validate_solo_multiplier(release_margin_solo_multiplier)
@@ -469,9 +474,9 @@ def accumulate_group(model, mixture, targets, *, group, microbatch, warmup_sampl
         _require(target_source == "bass" and tuple(model.architecture_metadata["source_order"]) == ("bass",),
                  "Release margin supervision requires a single-output Bass group")
     if residual_other is not None:
-        _require(group == "ordinary" and target_source == "bass"
-                 and tuple(model.architecture_metadata["source_order"]) == ("bass",),
-                 "Residual Other supervision requires the ordinary single-output Bass group")
+        _require(group == "ordinary" and target_source == getattr(residual_other, "target_source", "bass")
+                 and target_source in ("bass","vocals") and tuple(model.architecture_metadata["source_order"]) == (target_source,),
+                 "Residual Other supervision requires the corresponding ordinary single-output group")
         other_reference = targets[:, SOURCE_NAMES.index("other"), :, warmup_samples:]
     targets, loss_target_source = model_targets(model, targets, target_source)
     if targets.shape[1] == 1 and teacher:

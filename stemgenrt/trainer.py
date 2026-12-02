@@ -73,6 +73,7 @@ class TrainingConfig:
     release_margin_solo_multiplier: float = 1.
     bass_solo_sampling: str = "fixed"
     residual_other_sdr_weight: float = 0.
+    vocal_midpoint_sha256: str | None = None
 
     @property
     def uses_residual_other(self):
@@ -122,9 +123,16 @@ class TrainingConfig:
         _teacher_weight(self.teacher_coefficient)
         _auxiliary_weight(self.auxiliary_weight)
         from ._losses.residual_other import validate_recipe
-        validate_recipe(self.residual_other_weight, self.residual_peer_sha256, sdr_weight=self.residual_other_sdr_weight)
-        if self.uses_residual_other and (self.model_family != "specialist" or self.target_source != "bass"):
-            raise ValueError("Residual Other supervision requires a Bass specialist")
+        validate_recipe(self.residual_other_weight, self.residual_peer_sha256, sdr_weight=self.residual_other_sdr_weight,
+                        target_source=self.target_source)
+        pair = (self.model_family, self.target_source)
+        if self.uses_residual_other and pair not in (("specialist","bass"),("banded","vocals")):
+            raise ValueError("Residual Other supervision requires the Bass or vocal specialist")
+        if self.vocal_midpoint_sha256 is not None:
+            import re
+            if (pair != ("banded","vocals") or not isinstance(self.vocal_midpoint_sha256,str)
+                    or not re.fullmatch(r"[0-9a-f]{64}",self.vocal_midpoint_sha256)):
+                raise ValueError("Require a complete vocal midpoint state SHA-256")
         from ._losses.release_margin import validate_recipe as validate_margin
         validate_margin(self.release_margin_weight, self.bass_release_sha256, solo_multiplier=self.release_margin_solo_multiplier)
         if self.release_margin_weight and (self.model_family != "specialist" or self.target_source != "bass"):
@@ -216,7 +224,7 @@ def _json(path, value):
 def train(config, manifest, output, *, checkpoint=None, resume=None, sha256=None,
           role="ema", stop_after=None, validation_manifest=None,
           replay_journal=None, replay_sha256=None, drums_checkpoint=None, vocals_checkpoint=None,
-          bass_release_checkpoint=None):
+          bass_release_checkpoint=None, vocal_residual_peers=None, vocal_midpoint_start=None):
     """Start or exactly resume a finite run into a new output directory.
 
     Initializing from a checkpoint starts fresh Adam/EMA; --resume restores all
@@ -225,16 +233,22 @@ def train(config, manifest, output, *, checkpoint=None, resume=None, sha256=None
     """
     config.validate()
     peer_paths = (drums_checkpoint, vocals_checkpoint)
-    if any((path is not None) != config.uses_residual_other for path in peer_paths):
-        raise ValueError("Supply both peer checkpoints exactly when residual Other supervision is enabled")
+    bass_loss = config.uses_residual_other and config.target_source == "bass"
+    vocal_loss = config.uses_residual_other and config.target_source == "vocals"
+    if any((path is not None) != bass_loss for path in peer_paths) or (vocal_residual_peers is not None) != vocal_loss:
+        raise ValueError("Supply the frozen peer checkpoints or vocal peer context matching the residual Other recipe")
+    if (vocal_midpoint_start is not None) != (config.vocal_midpoint_sha256 is not None and resume is None):
+        raise ValueError("A fresh vocal midpoint stage requires both original training endpoints")
+    if vocal_midpoint_start is not None and (checkpoint is None or role != "ema" or len(vocal_midpoint_start)!=4):
+        raise ValueError("Start the vocal midpoint from its released EMA and two matched continuation checkpoints")
     if (bass_release_checkpoint is not None) != bool(config.release_margin_weight):
         raise ValueError("Supply the reference Bass checkpoint exactly when release margin supervision is enabled")
     if checkpoint is not None and resume is not None:
         raise ValueError("Choose one checkpoint initialization or exact resume")
     if (checkpoint is not None or resume is not None) and sha256 is None:
         raise ValueError("Supply the checkpoint's expected SHA-256")
-    if (replay_journal is None) != (replay_sha256 is None) or (replay_journal is not None and resume is None):
-        raise ValueError("Replay verification requires --resume, --replay-journal and --replay-sha256")
+    if (replay_journal is None) != (replay_sha256 is None) or (replay_journal is not None and resume is None and vocal_midpoint_start is None):
+        raise ValueError("Replay verification requires an exact resume or authenticated vocal midpoint and both journal arguments")
     if role not in ("raw", "ema"):
         raise ValueError("Checkpoint role must be raw or ema")
     stop = config.steps if stop_after is None else stop_after
@@ -253,6 +267,8 @@ def train(config, manifest, output, *, checkpoint=None, resume=None, sha256=None
             specialist_waveform_basis=(0 if config.target_source == "bass" else 256)
                 if config.specialist_waveform_basis is None else config.specialist_waveform_basis).validate()
     config_dict = asdict(config)
+    if config.vocal_midpoint_sha256 is None:
+        config_dict.pop("vocal_midpoint_sha256")
     if config.bass_solo_sampling == "fixed":
         config_dict.pop("bass_solo_sampling")
     if config.release_margin_solo_multiplier == 1.:
@@ -311,7 +327,11 @@ def train(config, manifest, output, *, checkpoint=None, resume=None, sha256=None
         data_identity["validation_manifest_sha256"] = validation.sha256
     device = configure_determinism(config)
     residual_other = None
-    if config.uses_residual_other:
+    if vocal_loss:
+        from ._losses.residual_other import VocalResidualOtherLoss
+        residual_other = VocalResidualOtherLoss(config.residual_other_weight, config.residual_peer_sha256,
+            peers_file=vocal_residual_peers, device=device, sdr_weight=config.residual_other_sdr_weight)
+    if bass_loss:
         from ._losses.residual_other import ResidualOtherLoss
         residual_other = ResidualOtherLoss(config.residual_other_weight, config.residual_peer_sha256,
                                            drums_checkpoint=drums_checkpoint, vocals_checkpoint=vocals_checkpoint,
@@ -335,6 +355,18 @@ def train(config, manifest, output, *, checkpoint=None, resume=None, sha256=None
     else:
         if checkpoint:
             model = load_model(checkpoint, expected_sha256=sha256, role=role)
+            if vocal_midpoint_start is not None:
+                from .vocal_mask_calibration import midpoint
+                from .vocal_low_rate_repeat import load_endpoints
+                a, ha, b, hb = vocal_midpoint_start
+                models, ids = load_endpoints(model, {"original":{"path":a,"sha256":ha},"repeat":{"path":b,"sha256":hb}})
+                model = midpoint(models)
+                del models
+                if state_sha256(model.state_dict()) != config.vocal_midpoint_sha256:
+                    raise ValueError("Authenticated vocal midpoint differs from the registered starting state")
+                model.provenance["current_stage_vocal_midpoint"] = {"state_sha256":config.vocal_midpoint_sha256,"endpoints":ids}
+            else:
+                model.provenance.pop("current_stage_vocal_midpoint", None)
             if (config.model_family == "banded" and config.target_source == "vocals"
                     and config.band_feature_n_fft == 4096 and type(model) is BandSeparator
                     and model.feature_n_fft == 1024):
@@ -425,11 +457,14 @@ def train(config, manifest, output, *, checkpoint=None, resume=None, sha256=None
     def save():
         if replay is not None:
             replay.verify_source()
-        return save_training_checkpoint(output / "checkpoint.pt", model, optimizer, ema,
+        receipt = save_training_checkpoint(output / "checkpoint.pt", model, optimizer, ema,
             step=step, next_sample_index=config.data_start + step * config.batch_size,
             config=config_dict, data_identity=data_identity,
             metadata={"torch_version": str(torch.__version__), "device_type": device.type,
                       **({"replay_verification": replay.report()} if replay is not None else {})})
+        from .peer_readout_training import save as save_json
+        save_json(output / "latest-checkpoint.json", receipt)
+        return receipt
     try:
         with (output / "metrics.jsonl").open("x", buffering=1) as journal:
             for mixture, targets in loader:
@@ -523,6 +558,9 @@ def main():
     parser.add_argument("--drums-checkpoint", type=Path, help="Frozen Drums EMA for residual Other training")
     parser.add_argument("--vocals-checkpoint", type=Path, help="Frozen Vocals EMA for residual Other training")
     parser.add_argument("--bass-release-checkpoint", type=Path, help="Frozen Bass EMA for release margin training")
+    parser.add_argument("--vocal-residual-peers", type=Path, help="Frozen Drums and filtered Bass context for a vocal residual loss")
+    parser.add_argument("--vocal-midpoint-start", nargs=4, metavar=("ORIGINAL","SHA_A","REPEAT","SHA_B"),
+                        help="Construct a fresh training initialization from two complete matched vocal EMAs")
     args = parser.parse_args()
     torch.set_num_threads(1)
     result = train(TrainingConfig(**json.loads(args.config.read_text())), args.manifest, args.output,
@@ -530,7 +568,8 @@ def main():
         stop_after=args.stop_after, validation_manifest=args.validation_manifest,
         replay_journal=args.replay_journal, replay_sha256=args.replay_sha256,
         drums_checkpoint=args.drums_checkpoint, vocals_checkpoint=args.vocals_checkpoint,
-        bass_release_checkpoint=args.bass_release_checkpoint)
+        bass_release_checkpoint=args.bass_release_checkpoint, vocal_residual_peers=args.vocal_residual_peers,
+        vocal_midpoint_start=args.vocal_midpoint_start)
     print(json.dumps(result, allow_nan=False))
 
 

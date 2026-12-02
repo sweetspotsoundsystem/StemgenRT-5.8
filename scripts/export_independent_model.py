@@ -96,6 +96,8 @@ def main():
     parser.add_argument("--vocal-low-rate-repeat", nargs=5,
                         metavar=("ORIGINAL", "ORIGINAL_SHA256", "REPEAT", "REPEAT_SHA256", "ARM"),
                         help="Use the original or repeated low-rate vocal EMA, or their parameter midpoint")
+    parser.add_argument("--vocal-residual-endpoint", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
+                        help="Use the full reference or physical Other vocal training endpoint")
     parser.add_argument("--vocal-mask-calibration", nargs=3, metavar=("WEIGHTS", "SHA256", "ARM"),
                         help="Fold trained vocal_fit or joint_fit coefficients onto the matched vocal midpoint")
     parser.add_argument("--vocal-average-weights", nargs=3, metavar=("WEIGHTS", "SHA256", "ARM"),
@@ -127,6 +129,10 @@ def main():
         parser.error("Bass mask pilot arm must be supervised or student")
     if args.vocal_low_rate_repeat and (args.vocal_average_weights or args.vocal_low_rate_repeat[-1] not in ("original", "repeat", "midpoint")):
         parser.error("Choose one low-rate vocal endpoint or the matched midpoint")
+    if args.vocal_residual_endpoint and (not args.vocal_low_rate_repeat or args.vocal_low_rate_repeat[-1] != "midpoint"
+            or args.vocal_mask_calibration or args.vocal_residual_endpoint[-1] not in ("physical", "reference")
+            or not args.bass_agreement_gate or args.bass_agreement_gate[-1] != "filtered"):
+        parser.error("Vocal residual training requires its matched midpoint, filtered Bass and training arm")
     if args.vocal_mask_calibration and (not args.vocal_low_rate_repeat or args.vocal_low_rate_repeat[-1] != "midpoint"
                                         or args.vocal_mask_calibration[-1] not in ("vocal_fit", "joint_fit")):
         parser.error("Vocal mask calibration requires a matched midpoint and a supported fitting objective")
@@ -268,6 +274,15 @@ def main():
             voice = calibration.deploy(voice, identities, peers, weights, digest, fit_arm)
             checkpoints["vocals"].update(role="vocal_mask_calibration", state_sha256=ck.state_sha256(voice.state_dict()),
                                           mask_calibration=voice.provenance["vocal_mask_calibration"])
+        if args.vocal_residual_endpoint:
+            from stemgenrt import vocal_residual_training
+            path, digest, role = args.vocal_residual_endpoint
+            peers = {s: ck.state_sha256(children[s].state_dict()) for s in ("drums", "bass")}
+            voice, identity = vocal_residual_training.load_endpoint(voice, identities, peers, path, digest, role)
+            checkpoints["vocals"] = {"role": "vocal_residual_" + role, "updates": identity["updates"],
+                "parent_updates": identity["parent_updates"], "total_updates": voice.provenance["training_updates"],
+                "state_sha256": identity["state_sha256"], "starting_checkpoint": checkpoints["vocals"],
+                "matched_training": identity}
         children["vocals"] = voice
     model = IndependentStems(**children, bass_gate=gate)
     args.output.mkdir(parents=True)
