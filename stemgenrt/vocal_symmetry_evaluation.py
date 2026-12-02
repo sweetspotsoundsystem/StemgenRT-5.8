@@ -57,7 +57,7 @@ def quality(panel,counts,effects,role):
     return checks
 
 
-def report(p,digest,out,device):
+def report(p,digest,out,device, *, roles=("group","distilled"), contrasts=CONTRASTS):
     endpoint=sha(out/"endpoint.json")
     panels,files={},{}
     for panel in PANELS:
@@ -71,19 +71,19 @@ def report(p,digest,out,device):
             if min(r["active"])>0:rows.append(r)
         groups={k:np.flatnonzero([r["root"]==k for r in rows]) for k in sorted({r["root"] for r in p[panel]})}
         counts={k:len(v) for k,v in groups.items()}
-        effects={};checks={k:{"coverage":False} for k in ("group","distilled")}
+        effects={};checks={k:{"coverage":False} for k in roles}
         if counts and min(counts.values())>0:
             rng=np.random.default_rng(p["seed"])
             draw=np.concatenate([rng.choice(ix,(20000,len(ix))) for ix in groups.values()],axis=1)
-            for a,b in CONTRASTS:
+            for a,b in contrasts:
                 x=np.stack([scoring.delta(r,a,b) for r in rows])
                 fields=np.c_[x[:,:2],x[:,:2].mean(1)]
                 effects[a+"_minus_"+b]={"mean_db":x.mean(0).tolist(),"median_db":np.median(x,0).tolist(),
                    "positive_vocals_other":(x[:,:2]>0).sum(0).tolist(),"by_corpus":{k:x[ix].mean(0).tolist() for k,ix in groups.items()},
                    "intervals_vocals_other_joint":np.quantile(fields[draw].mean(1),[.025,.975],axis=0).tolist()}
-            checks={k:quality(panel,counts,effects,k) for k in ("group","distilled")}
+            checks={k:quality(panel,counts,effects,k) for k in roles}
         panels[panel]={"active":len(rows),"counts":counts,"effects":effects,"checks":checks}
     result={"plan_sha256":digest,"endpoint_sha256":endpoint,"device":device,"artist_files":files,"metrics":scoring.METRICS,
-            "panels":panels,"qualifies":{arm:all(all(panels[g]["checks"][arm].values()) for g in PANELS) for arm in ("group","distilled")}}
+            "panels":panels,"qualifies":{arm:all(all(panels[g]["checks"][arm].values()) for g in PANELS) for arm in roles}}
     save(out/("result-"+device+".json"),result)
     return result
