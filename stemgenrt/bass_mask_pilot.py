@@ -28,7 +28,7 @@ def mask_parameters(model):
     return {name: param for name, param in model.named_parameters() if name.startswith("backbone.mask_heads.")}
 
 
-def new_students(parent, *, recipe=BASS_RECIPE, parameters=mask_parameters):
+def new_students(parent, *, recipe=BASS_RECIPE, parameters=mask_parameters, learning_rate=LR):
     models, optimizers = {}, {}
     for arm in recipe.arms:
         model = copy.deepcopy(parent).eval().requires_grad_(False)
@@ -36,7 +36,7 @@ def new_students(parent, *, recipe=BASS_RECIPE, parameters=mask_parameters):
         for param in params.values():
             param.requires_grad_(True)
         models[arm] = model
-        optimizers[arm] = torch.optim.Adam(params.values(), lr=LR, foreach=False)
+        optimizers[arm] = torch.optim.Adam(params.values(), lr=learning_rate, foreach=False)
     return models, optimizers
 
 
@@ -73,7 +73,7 @@ def mask_loss(estimates, truth, scales, teacher_pair=None):
     return .4 * normalized[:2].sum() + .1 * normalized[2:].sum()
 
 
-def validated_payload(payload, *, plan_sha256=None, runtime=False, recipe=BASS_RECIPE):
+def validated_payload(payload, *, plan_sha256=None, runtime=False, recipe=BASS_RECIPE, learning_rate=LR):
     if (payload.get("schema") != recipe.schema or tuple(payload["arms"]) != recipe.arms
             or payload["target"] not in recipe.targets
             or not 0 < payload["step"] <= payload["steps"] or len(payload["history"]) != payload["step"]
@@ -91,7 +91,7 @@ def validated_payload(payload, *, plan_sha256=None, runtime=False, recipe=BASS_R
         groups = opt["param_groups"]
         indices = list(range(len(store["parameters"])))
         if (list(states) != indices or len(groups) != 1 or groups[0]["params"] != indices
-                or groups[0]["lr"] != LR or tuple(groups[0]["betas"]) != (.9, .999)
+                or groups[0]["lr"] != learning_rate or tuple(groups[0]["betas"]) != (.9, .999)
                 or groups[0]["eps"] != 1e-8 or groups[0]["weight_decay"] != 0):
             raise ValueError("Bass head Adam configuration differs")
         for i, p in zip(indices, store["parameters"].values(), strict=True):
@@ -130,9 +130,9 @@ def apply_heads(model, saved, *, parameters=mask_parameters):
 
 
 def restore_students(path, models, optimizers, *, plan_sha256, target, parents, base_state_sha256, schedule,
-                     recipe=BASS_RECIPE, parameters=mask_parameters):
+                     recipe=BASS_RECIPE, parameters=mask_parameters, learning_rate=LR):
     saved = validated_payload(torch.load(path, map_location="cpu", weights_only=True),
-                              plan_sha256=plan_sha256, runtime=True, recipe=recipe)
+                              plan_sha256=plan_sha256, runtime=True, recipe=recipe, learning_rate=learning_rate)
     if (saved["base_state_sha256"] != base_state_sha256 or saved["parents"] != parents
             or saved["target"] != target or saved["steps"] != len(schedule)
             or [r["address"] for r in saved["history"]] != schedule[:saved["step"]]):
