@@ -96,6 +96,8 @@ def main():
     parser.add_argument("--vocal-low-rate-repeat", nargs=5,
                         metavar=("ORIGINAL", "ORIGINAL_SHA256", "REPEAT", "REPEAT_SHA256", "ARM"),
                         help="Use the original or repeated low-rate vocal EMA, or their parameter midpoint")
+    parser.add_argument("--vocal-offline-teacher", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
+                        help="Use a full-network vocal EMA trained on ground truth or with HDemucs supervision")
     parser.add_argument("--vocal-polarity-encoder", nargs=3, metavar=("WEIGHTS", "SHA256", "ARM"),
                         help="Apply fitted or exact polarity attenuation to the original vocal encoder")
     parser.add_argument("--vocal-symmetry-heads", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
@@ -136,6 +138,13 @@ def main():
         parser.error("Bass mask pilot arm must be supervised or student")
     if args.vocal_low_rate_repeat and (args.vocal_average_weights or args.vocal_low_rate_repeat[-1] not in ("original", "repeat", "midpoint")):
         parser.error("Choose one low-rate vocal endpoint or the matched midpoint")
+    if args.vocal_offline_teacher:
+        others = (args.vocal_average_weights, args.vocal_low_rate_repeat, args.vocal_residual_endpoint,
+                  args.vocal_mask_calibration, args.vocal_objective_transport, args.vocal_symmetry_heads,
+                  args.vocal_polarity_encoder, args.joint_teacher_heads, args.joint_residual_heads, args.vocal_continuation)
+        if (any(others) or args.vocal_offline_teacher[-1] not in ("reference", "distilled")
+                or not args.bass_agreement_gate or args.bass_agreement_gate[-1] != "filtered"):
+            parser.error("The vocal teacher comparison requires the original voice, its filtered Bass and a trained arm")
     if args.vocal_polarity_encoder:
         others = (args.vocal_average_weights, args.vocal_low_rate_repeat, args.vocal_residual_endpoint,
                   args.vocal_mask_calibration, args.vocal_objective_transport, args.vocal_symmetry_heads,
@@ -337,6 +346,14 @@ def main():
         checkpoints["vocals"] = {"role": "vocal_polarity_" + role, "updates": 0, "parent_updates": updates,
             "total_updates": updates, "polarity_fit": voice.provenance["vocal_polarity_encoder"],
             "state_sha256": ck.state_sha256(voice.state_dict()), "starting_checkpoint": checkpoints["vocals"]}
+        children["vocals"] = voice
+    if args.vocal_offline_teacher:
+        from stemgenrt.vocal_teacher_finetune import load_trained
+        path, digest, role = args.vocal_offline_teacher
+        voice, trained = load_trained(children["vocals"], path, digest, role)
+        checkpoints["vocals"] = {"role": "vocal_offline_teacher_" + role, "updates": trained["updates"],
+            "parent_updates": trained["parent_updates"], "total_updates": voice.provenance["training_updates"],
+            "state_sha256": trained["state_sha256"], "starting_checkpoint": checkpoints["vocals"], "training": trained}
         children["vocals"] = voice
     model = IndependentStems(**children, bass_gate=gate)
     args.output.mkdir(parents=True)

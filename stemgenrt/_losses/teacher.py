@@ -28,14 +28,16 @@ teacher silence or leakage cannot change the support of the term.
 """
     if (not isinstance(reduction, BatchReduction) or deployed.ndim != 4
             or deployed.shape != teacher_targets.shape or deployed.shape != targets.shape
-            or deployed.shape[1:3] != (4, 2) or not 0 < deployed.shape[0] <= reduction.examples
+            or deployed.shape[1:3] not in ((1, 2), (4, 2))
+            or (deployed.shape[1] == 1 and target_source is not None)
+            or not 0 < deployed.shape[0] <= reduction.examples
             or deployed.shape[-1] != reduction.samples or reduction.samples < WINDOW
             or mixture.shape != (deployed.shape[0], 2, deployed.shape[-1])
             or any(x.dtype != torch.float32 or x.device != deployed.device
                    or not bool(torch.isfinite(x).all()) for x in (deployed, teacher_targets, targets, mixture))
             or any(x.requires_grad or x.grad_fn is not None or torch.is_inference(x)
                    for x in (teacher_targets, targets, mixture))
-            or any(x.shape != (4,) or x.dtype != torch.int64 or x.device != deployed.device
+            or any(x.shape != (deployed.shape[1],) or x.dtype != torch.int64 or x.device != deployed.device
                    or x.requires_grad or bool((x < 0).any()) for x in (reduction.active, reduction.absent))
             or not bool(torch.all(reduction.active + reduction.absent ==
                                   reduction.examples * (reduction.samples // WINDOW)))):

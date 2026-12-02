@@ -59,7 +59,7 @@ def _validate_geometry_config(config, model):
                  and config.get("band_layers") == model.layers
                  and model.sources == expected_sources
                  and config.get("band_feature_n_fft", 1024) == model.feature_n_fft
-                 and config.get("teacher_coefficient", 0.) == 0.
+                 and (config.get("teacher_coefficient", 0.) == 0. or model.sources == ("vocals",))
                  and config.get("precision") == "fp32",
                  "Training configuration differs from the banded architecture")
         _require(config.get("past_filter", False) is False and config.get("attention_window", 32) == 32,

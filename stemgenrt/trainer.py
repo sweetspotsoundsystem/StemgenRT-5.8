@@ -88,9 +88,11 @@ class TrainingConfig:
             raise ValueError("Invalid compact backbone geometry")
         if self.model_family != "compact" and (self.compact_hidden_size != 384 or self.compact_layers != 3):
             raise ValueError("Compact geometry cannot configure another model family")
-        if self.model_family in ("compact", "banded") and (self.target_source not in (None, "vocals")
-                                               or self.teacher_coefficient != 0.):
-            raise ValueError("Compact experiments support joint or vocal supervised training without an online teacher")
+        if self.model_family in ("compact", "banded"):
+            if self.target_source not in (None, "vocals"):
+                raise ValueError("Compact and banded models support joint training or independent Vocals")
+            if self.teacher_coefficient and (self.model_family, self.target_source) != ("banded", "vocals"):
+                raise ValueError("This model family supports the online teacher only for independent banded Vocals")
         if (type(self.band_width) is not int or not 16 <= self.band_width <= 256
                 or type(self.band_global_width) is not int or not 16 <= self.band_global_width <= 512
                 or type(self.band_layers) is not int or not 1 <= self.band_layers <= 4):
@@ -557,13 +559,19 @@ def main():
     parser.add_argument("--replay-sha256", help="Expected digest of the complete original journal file")
     parser.add_argument("--drums-checkpoint", type=Path, help="Frozen Drums EMA for residual Other training")
     parser.add_argument("--vocals-checkpoint", type=Path, help="Frozen Vocals EMA for residual Other training")
+    parser.add_argument("--teacher-checkpoint", type=Path, help="Local path to the pinned training teacher in an enabled recipe")
     parser.add_argument("--bass-release-checkpoint", type=Path, help="Frozen Bass EMA for release margin training")
     parser.add_argument("--vocal-residual-peers", type=Path, help="Frozen Drums and filtered Bass context for a vocal residual loss")
     parser.add_argument("--vocal-midpoint-start", nargs=4, metavar=("ORIGINAL","SHA_A","REPEAT","SHA_B"),
                         help="Construct a fresh training initialization from two complete matched vocal EMAs")
     args = parser.parse_args()
     torch.set_num_threads(1)
-    result = train(TrainingConfig(**json.loads(args.config.read_text())), args.manifest, args.output,
+    config = TrainingConfig(**json.loads(args.config.read_text()))
+    if args.teacher_checkpoint is not None:
+        if not config.teacher_coefficient:
+            parser.error("An explicit teacher checkpoint requires an enabled training recipe")
+        config = replace(config, teacher_checkpoint=str(args.teacher_checkpoint))
+    result = train(config, args.manifest, args.output,
         checkpoint=args.checkpoint, resume=args.resume, sha256=args.sha256, role=args.role,
         stop_after=args.stop_after, validation_manifest=args.validation_manifest,
         replay_journal=args.replay_journal, replay_sha256=args.replay_sha256,
