@@ -570,3 +570,12 @@ The signed confidence model reads the final recurrent layer of the Drums, Bass a
 Use `scripts/train_spectral_confidence.py` with the plan, SHA-256 and output directory for the `fit`, `replay`, `score --panel` and `report` stages. The registered real-gain checkpoint joins the three specialist weights as a required training input. Each CUDA update uses 128 time-stratified hops on the same ordinary, quiet and guard waveforms in both arms. It combines a sign-prediction objective weighted by the change in source error with the coupled physical waveform loss. The checkpoint stores both Adam states, the recorded audio addresses, the selected hops and random state.
 
 Add `--spectral-confidence CHECKPOINT SHA256 signed` or `positive` to the combined export with `--spectral-readout GAIN_CHECKPOINT GAIN_SHA256 gain`. The exporter checks all four parent identities. The one-hop graph reads the specialists' existing updated recurrent states.
+
+
+## Bass fader null experiment
+
+Run `scripts/screen_fader_null.py --plan PLAN --sha256 DIGEST --output DIRECTORY` on the registered GPU to measure the original separator and save labeled difference audio. Use genuine aligned stereo Bass and Drums references to locate a bass onset overlapping a low-frequency drum transient. Apply a 3 dB Bass fader with a 256-sample half-cosine at each end. The dry and edited mixes and their source targets share one peak-protection gain. `scripts/prepare_fader_events.py` selects reproducible, non-overlapping training notes and excludes the diagnostic excerpts.
+
+`scripts/train_fader_null.py` accepts the registered plan and its SHA-256 for the fit, replay, score and report stages. Two CUDA fits start from the same filtered-Bass specialist system. Both receive ordinary dry, edited and isolated or absent source supervision. The difference arm also matches the known four-stem change. Each checkpoint contains both sets of trained output weights, optimizer moments, cursor and RNG state. Verify the second update in a fresh process using the replay stage.
+
+Evaluation carries the state through entire untouched songs on held-out artists. It separately measures fader spill and isolated, absent and quiet-backing performance. `scripts/export_independent_model.py --fader-null CHECKPOINT SHA256 ARM` exports either completed arm with the original 15 streaming states. Supply the original three specialists, Bass sampling parents and filtered agreement gate. Every render uses the 128-sample hop and computes Other from the delayed mixture.
