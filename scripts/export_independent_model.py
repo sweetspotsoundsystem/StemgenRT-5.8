@@ -96,6 +96,10 @@ def main():
     parser.add_argument("--vocal-low-rate-repeat", nargs=5,
                         metavar=("ORIGINAL", "ORIGINAL_SHA256", "REPEAT", "REPEAT_SHA256", "ARM"),
                         help="Use the original or repeated low-rate vocal EMA, or their parameter midpoint")
+    parser.add_argument("--bass-vocal-coupling",nargs=3,metavar=("CHECKPOINT","SHA256","ARM"),
+                        help="Load the two simultaneously trained Bass and Vocals output heads")
+    parser.add_argument("--drum-waveform-gains", nargs=3, metavar=("WEIGHTS","SHA256","ARM"),
+                        help="Fold a shared or per-basis fitted gain into the original drum waveform decoder")
     parser.add_argument("--vocal-offline-teacher", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
                         help="Use a full-network vocal EMA trained on ground truth or with HDemucs supervision")
     parser.add_argument("--vocal-polarity-encoder", nargs=3, metavar=("WEIGHTS", "SHA256", "ARM"),
@@ -138,6 +142,22 @@ def main():
         parser.error("Bass mask pilot arm must be supervised or student")
     if args.vocal_low_rate_repeat and (args.vocal_average_weights or args.vocal_low_rate_repeat[-1] not in ("original", "repeat", "midpoint")):
         parser.error("Choose one low-rate vocal endpoint or the matched midpoint")
+    if args.bass_vocal_coupling:
+        incompatible=(args.vocal_average_weights,args.vocal_low_rate_repeat,args.vocal_residual_endpoint,
+                      args.vocal_mask_calibration,args.vocal_objective_transport,args.vocal_symmetry_heads,
+                      args.vocal_polarity_encoder,args.vocal_offline_teacher,args.joint_teacher_heads,
+                      args.joint_residual_heads,args.vocal_continuation,args.bass_mask_pilot,args.drum_waveform_gains)
+        if (any(incompatible) or args.bass_vocal_coupling[-1] not in ("separate","coupled")
+                or not args.bass_agreement_gate or args.bass_agreement_gate[-1]!="filtered"):
+            parser.error("Coupled Bass and Vocal training requires its original three peers, fitted filter and matched arm")
+    if args.drum_waveform_gains:
+        other_models = (args.vocal_average_weights,args.vocal_low_rate_repeat,args.vocal_residual_endpoint,
+                        args.vocal_mask_calibration,args.vocal_objective_transport,args.vocal_symmetry_heads,
+                        args.vocal_polarity_encoder,args.vocal_offline_teacher,args.joint_teacher_heads,
+                        args.joint_residual_heads,args.vocal_continuation,args.bass_mask_pilot)
+        if (any(other_models) or args.drum_waveform_gains[-1] not in ("scalar","basis")
+                or not args.bass_agreement_gate or args.bass_agreement_gate[-1] != "filtered"):
+            parser.error("Drum waveform gains require the original Drums and Vocals, fitted Bass and registered arm")
     if args.vocal_offline_teacher:
         others = (args.vocal_average_weights, args.vocal_low_rate_repeat, args.vocal_residual_endpoint,
                   args.vocal_mask_calibration, args.vocal_objective_transport, args.vocal_symmetry_heads,
@@ -355,6 +375,29 @@ def main():
             "parent_updates": trained["parent_updates"], "total_updates": voice.provenance["training_updates"],
             "state_sha256": trained["state_sha256"], "starting_checkpoint": checkpoints["vocals"], "training": trained}
         children["vocals"] = voice
+    if args.drum_waveform_gains:
+        from stemgenrt import drum_waveform_calibration
+        path, digest, arm = args.drum_waveform_gains
+        peers = {s:ck.state_sha256(child.state_dict()) for s,child in children.items()}
+        drum = drum_waveform_calibration.deploy(children["drums"],peers,path,digest,arm)
+        updates = drum.provenance["training_updates"]
+        checkpoints["drums"] = {"role":"drum_waveform_"+arm,"updates":0,"parent_updates":updates,"total_updates":updates,
+            "state_sha256":ck.state_sha256(drum.state_dict()),"starting_checkpoint":checkpoints["drums"],
+            "training":drum.provenance["drum_waveform_calibration"]}
+        children["drums"] = drum
+    if args.bass_vocal_coupling:
+        from stemgenrt import bass_vocal_coupling
+        path,digest,arm=args.bass_vocal_coupling
+        peers={s:ck.state_sha256(child.state_dict()) for s,child in children.items()}
+        starting=torch.nn.ModuleDict({s:children[s] for s in bass_vocal_coupling.STEMS})
+        trained=bass_vocal_coupling.deploy(starting,peers,path,digest,arm)
+        for source,child in trained.items():
+            provenance=child.provenance
+            checkpoints[source]={"role":"bass_vocal_"+arm,"updates":bass_vocal_coupling.STEPS,
+                "parent_updates":provenance["parent_training_updates"],"total_updates":provenance["training_updates"],
+                "training":provenance["bass_vocal_residual_training"],"state_sha256":ck.state_sha256(child.state_dict()),
+                "starting_checkpoint":checkpoints[source]}
+            children[source]=child
     model = IndependentStems(**children, bass_gate=gate)
     args.output.mkdir(parents=True)
     report = export_fp32(model, args.output / "model.onnx")

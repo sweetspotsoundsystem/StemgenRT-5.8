@@ -520,3 +520,21 @@ records to `stemgenrt.bass_sampling_eval.compare_bass_sampling_averages`.
 It reports each paired difference and the gain over the mean of the two
 within-schedule scores. Its joint score gives equal weight to ordinary Bass
 and residual Other SDR within each song.
+
+## Fitting the drum waveform decoder
+
+The drum specialist adds 256 gated waveform basis functions to its spectral estimate. A calibration can learn a gain between 0.5 and 1.5 on each decoder column. The matched control learns one shared gain. The fitted gains are folded into the existing decoder weights, so the streaming model keeps its learned recurrent states, hop size and overlap synthesis.
+
+Use `scripts/train_drum_waveform_gains.py` with the registered plan, its SHA-256 and an allocated output directory. Run `statistics` on the fitting artists, then `fit`. Each fitting record stores checksummed sufficient statistics for resumption. Both fits minimize the same artist- and corpus-balanced regularized squared-error objective on ordinary Drums, physical Other, quiet backing, isolated Drums and absent Drums. One addressed sample per hop and both channels contribute to fitting. The scoring stages use the full waveforms.
+
+Run `score --panel transfer` and `score --panel development`, then `report`. The plan contains artist-disjoint panels, authenticated source and data paths, the original Drums and Vocals, and the fitted Bass peer. Supply `--drum-waveform-gains WEIGHTS SHA256 basis` or `scalar` to the independent model exporter with the same three starting peers and filtered Bass configuration.
+
+## Training Bass and Vocals together
+
+The paired residual experiment starts from the same three streaming peers in both arms and trains the final complex mask weights and biases of Bass and Vocals. Drums and the fitted Bass filter remain fixed. One arm optimizes squared physical Other error with both learned contributions present. Its matched control removes the cross-product of the Bass and Vocal waveform changes. Both share the same first update, trainable parameters and supervision for each individual source.
+
+Use `scripts/train_bass_vocal_pair.py fit` with `--plan`, `--sha256` and `--output` to train the registered fit. Each fitting excerpt contributes its natural mixture and a second mixture with a vocal from another artist in the same corpus. Supervision includes ordinary mixtures, quiet backing, isolated sources and missing sources. Each arm uses 192 Adam updates at a learning rate of 0.00003. The public schedule constructor records the exact source, offset, donor and auxiliary view for each update.
+
+Training and optimizer replay require one visible CUDA GPU and a plan with `fit_device` set to `cuda`. The plan binds the PyTorch, CUDA and cuDNN versions, device, deterministic flags and cuBLAS workspace. Every trainable weight, gradient and Adam tensor stays on that GPU. New comparisons start both arms from the same original streaming parents. The `score_device` field selects where to measure their saved endpoints.
+
+A partial `fit --stop-after 1` and a subsequent `fit` exercise real resume through the normal trainer. `replay` verifies the next update and both Adam states after fitting. Run `score --panel transfer`, `score --panel development` and `report` with the same plan, digest and directory. For streaming export, supply `--bass-vocal-coupling CHECKPOINT SHA256 coupled` or `separate` to the independent model exporter, with the starting three peers and filtered Bass configuration from training.
