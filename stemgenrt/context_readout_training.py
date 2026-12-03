@@ -130,8 +130,8 @@ def step(p,base,pair,models,opts,items,address,seen):
     return {"address":address,"audio":identity,"training_device":str(device),"arms":reports}
 
 
-def main():
-    ap=argparse.ArgumentParser(description=__doc__)
+def run_study(method,make_students,take_step,evaluation,description):
+    ap=argparse.ArgumentParser(description=description)
     ap.add_argument("stage",choices=("fit","replay","score","report"))
     ap.add_argument("--plan",type=Path,required=True)
     ap.add_argument("--sha256",required=True)
@@ -150,7 +150,6 @@ def main():
         raise ValueError("Overlapping artist panels or invalid stage")
     allowed(p)
     a.output.mkdir(exist_ok=True,parents=True)
-    from . import context_readout_evaluation as evaluation
     if a.stage=="report":
         evaluation.report(p,a.sha256,a.output)
         return
@@ -161,8 +160,13 @@ def main():
         evaluation.collect(p,a.sha256,a.output,models,a.panel)
     else:
         with record_lock(a.output/"fit.lock"):
-            fit_or_replay(p,a.sha256,a.output,models,a.stage,a.stop_after,method=method,make_students=students,
-                          take_step=step,state_signatures=signatures,track_key="fit_tracks")
+            fit_or_replay(p,a.sha256,a.output,models,a.stage,a.stop_after,method=method,make_students=make_students,
+                          take_step=take_step,state_signatures=signatures,track_key="fit_tracks")
+
+
+def main():
+    from . import context_readout_evaluation as evaluation
+    run_study(method,students,step,evaluation,__doc__)
 
 
 if __name__=="__main__":

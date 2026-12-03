@@ -7,7 +7,7 @@ from .peer_readout_training import allowed,read,record_lock,save,sha
 PAIRS=(("context","parent"),("current","parent"),("context","current"),("context","haar"),("current","haar"))
 
 
-def collect(p,digest,out,models,panel):
+def collect(p,digest,out,models,panel,*,method=method,extended_parents=None,previous_roles=(("subband","haar"),)):
     end=read(out/"endpoint.json")
     h=sha(out/"endpoint.json")
     saved=out/"paired.pt"
@@ -36,12 +36,13 @@ def collect(p,digest,out,models,panel):
                 old=read(previous["path"])
                 if sha(previous["path"])!=previous["sha256"] or any(old[k]!=v for k,v in item.items()):
                     raise ValueError("Different prior model or artist")
-                row=bounded.measure(p,models,pair,heads,tracks[item["id"]],item,seen,roles=method.RECIPE.arms,history_samples=method.HISTORY)
+                row=bounded.measure(p,models,pair,heads,tracks[item["id"]],item,seen,roles=method.RECIPE.arms,history_samples=method.HISTORY,extended_parents=extended_parents)
                 if old["signal"]!=row["signal"] or old["active"]!=row["active"]:
                     raise ValueError("Reference waveform measurements changed")
                 np.testing.assert_allclose(old["errors"][old["roles"].index("parent")],row["errors"][0],rtol=1e-12,atol=1e-12)
-                row["roles"].append("haar")
-                row["errors"].append(old["errors"][old["roles"].index("subband")])
+                for source_name,report_name in previous_roles:
+                    row["roles"].append(report_name)
+                    row["errors"].append(old["errors"][old["roles"].index(source_name)])
                 save(path,identity|row)
         print(panel,i+1,item["artist"],flush=True)
 
