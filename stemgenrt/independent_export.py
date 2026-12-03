@@ -52,6 +52,7 @@ class _IndependentStreamingWrapper(nn.Module):
         super().__init__()
         self.contract = interface(model)
         self.bass_gate = copy.deepcopy(model.bass_gate)
+        self.bounded_readout = copy.deepcopy(model.bounded_readout)
         self.bass_history_index = self.contract["state_names"].index("bass_audio_history")
         self.children_by_source = nn.ModuleDict({source: _exporter(getattr(model, source)).make_export_copy(
             getattr(model, source)) for source in SOURCE_ORDER[:3]})
@@ -98,6 +99,9 @@ class _IndependentStreamingWrapper(nn.Module):
         if self.bass_gate is not None:
             bass_physical = states[self.bass_history_index][..., -128:]
             estimates[1] = self.bass_gate(bass_physical, estimates[1][:, 0])[:, None]
+        if self.bounded_readout is not None:
+            bass,vocals = self.bounded_readout(physical, *(v[:,0] for v in estimates))
+            estimates[1],estimates[2] = bass[:,None],vocals[:,None]
         other = physical - ((estimates[0][:, 0] + estimates[1][:, 0]) + estimates[2][:, 0])
         return torch.cat((*estimates, other[:, None]), dim=1), *next_states
 

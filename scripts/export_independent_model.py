@@ -117,6 +117,8 @@ def main():
                         help="Apply a fitted vocal continuation average after preparing the registered Bass and Drums")
     parser.add_argument("--vocal-continuation", action="append", nargs=3, metavar=("RECIPE", "CHECKPOINT", "SHA256"),
                         help="A full training endpoint used by the fitted vocal average; supply all four recipes")
+    parser.add_argument("--bounded-readout", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
+                        help="Apply a GPU-fitted shared or subband bounded readout to its three original peers")
     parser.add_argument("--joint-teacher-heads", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
                         help="Apply trained joint reference or distilled output heads to matching parents")
     parser.add_argument("--joint-residual-heads", nargs=3, metavar=("CHECKPOINT", "SHA256", "ARM"),
@@ -398,7 +400,17 @@ def main():
                 "training":provenance["bass_vocal_residual_training"],"state_sha256":ck.state_sha256(child.state_dict()),
                 "starting_checkpoint":checkpoints[source]}
             children[source]=child
-    model = IndependentStems(**children, bass_gate=gate)
+    readout=None
+    if args.bounded_readout:
+        from stemgenrt import bounded_readout
+        path,digest,arm=args.bounded_readout
+        peers={s:ck.state_sha256(c.state_dict()) for s,c in children.items()}
+        if gate is not None:
+            parser.error("The bounded readout requires the embedded filtered Bass peer")
+        readout=bounded_readout.deploy(path,digest,arm,peers)
+        for s in ("bass","vocals"):
+            checkpoints[s]["shared_output_readout"]=readout.specification()
+    model = IndependentStems(**children, bass_gate=gate, bounded_readout=readout)
     args.output.mkdir(parents=True)
     report = export_fp32(model, args.output / "model.onnx")
     write(args.output / "model.json", report)
