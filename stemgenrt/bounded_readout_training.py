@@ -52,7 +52,7 @@ def step(p,base,pair,models,optimizers,items,address,seen):
 
 
 def fit_or_replay(p,digest,out,base,stage,limit,*,method=method,make_students=students,take_step=step,
-                  state_signatures=signatures,track_key="fit"):
+                  state_signatures=signatures,track_key="fit",parent_key="peers"):
     options={"recipe":method.RECIPE,"parameters":method.parameters}
     control,candidate=method.RECIPE.arms
     allowed(p);audio.check_runtime(p,digest,out,create=stage=="fit")
@@ -62,7 +62,7 @@ def fit_or_replay(p,digest,out,base,stage,limit,*,method=method,make_students=st
     source=first if stage=="replay" else saved
     history=[]
     if source.exists():
-        history=paired.restore_students(source,models,opts,plan_sha256=digest,target=method.RECIPE.targets[0],parents=p["peers"],
+        history=paired.restore_students(source,models,opts,plan_sha256=digest,target=method.RECIPE.targets[0],parents=p[parent_key],
                 base_state_sha256=initial,schedule=p["schedule"],learning_rate=method.LR,runtime_device="cuda",**options)
         print("Restored both GPU readouts at",len(history),flush=True)
     def second():return {"plan_sha256":digest,"update":history[-1],"states":state_signatures(models,opts)}
@@ -80,14 +80,14 @@ def fit_or_replay(p,digest,out,base,stage,limit,*,method=method,make_students=st
         row=take_step(p,base,pair,models,opts,items,address,seen);history.append(row)
         if index==1 and row["arms"][control]["loss"]!=row["arms"][candidate]["loss"]:raise ValueError("Readouts did not start at the same identity waveform")
         if index<=2 or index%4==0 or index==limit:
-            paired.save_step(saved,models,opts,p["peers"],initial,digest,method.RECIPE.targets[0],method.STEPS,history,**options)
+            paired.save_step(saved,models,opts,p[parent_key],initial,digest,method.RECIPE.targets[0],method.STEPS,history,**options)
             if index==1:audio.first_checkpoint(saved,first)
             if index==2:save(out/"step-two.json",second())
         print("Paired CUDA update",index,address["guard"],flush=True)
     if len(history)!=method.STEPS:return
     h=sha(saved);arms={}
     for k in method.RECIPE.arms:
-        obj=method.deploy(saved,h,k,p["peers"])
+        obj=method.deploy(saved,h,k,p[parent_key])
         assert checkpoint.state_sha256(obj.state_dict())==checkpoint.state_sha256(models[k].state_dict())
         arms[k]=obj.specification()
     endpoint=dict(plan_sha256=digest,checkpoint_sha256=h,step_one_sha256=sha(first),device="cuda",steps=method.STEPS,arms=arms,

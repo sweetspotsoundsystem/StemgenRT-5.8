@@ -14,11 +14,11 @@ def collect(plan, digest, out, models, panel):
                     previous_roles=(("haar", "haar"), ("context", "context")))
 
 
-def contrasts(rows, pools, seed):
+def contrasts(rows, pools, seed, pairs=PAIRS):
     rng = np.random.default_rng(seed)
     draws = np.column_stack([rng.choice(indices, (20000, len(indices))) for indices in pools.values()])
     results, samples, centers = {}, [], []
-    for first, second in PAIRS:
+    for first, second in pairs:
         values = np.asarray([effects(row, first, second) for row in rows])
         ordinary = np.column_stack((values[:, :3], values[:, :3].mean(1)))
         means = ordinary[draws].mean(1)
@@ -57,7 +57,7 @@ def checks(panel, arm, estimates, coverage):
     return result
 
 
-def report(plan, digest, out):
+def report(plan, digest, out, *, pairs=PAIRS, arms=method.RECIPE.arms, criterion=checks):
     endpoint = sha(out / "endpoint.json")
     files, panels = {}, {}
     for panel in ("transfer", "development", "fresh"):
@@ -75,10 +75,10 @@ def report(plan, digest, out):
         counts = {k: len(v) for k, v in pools.items()}
         minimum = min(counts.values())
         coverage = minimum >= {"transfer": 8, "development": 10, "fresh": 1}[panel] and (panel != "fresh" or len(rows) >= 8)
-        estimates, critical = contrasts(rows, pools, plan["seed"]) if minimum else ({}, None)
+        estimates, critical = contrasts(rows, pools, plan["seed"], pairs) if minimum else ({}, None)
         panels[panel] = {"active": len(rows), "counts": counts, "effects": estimates, "simultaneous_critical": critical,
-                         "checks": {arm: checks(panel, arm, estimates, coverage) for arm in method.RECIPE.arms}}
-    qualifies = {arm: all(all(v["checks"][arm].values()) for v in panels.values()) for arm in method.RECIPE.arms}
-    chosen = "phase" if qualifies["phase"] else "gain" if qualifies["gain"] else None
+                         "checks": {arm: criterion(panel, arm, estimates, coverage) for arm in arms}}
+    qualifies = {arm: all(all(v["checks"][arm].values()) for v in panels.values()) for arm in arms}
+    chosen = next((arm for arm in reversed(arms) if qualifies[arm]), None)
     save(out / "result-cuda.json", dict(plan_sha256=digest, endpoint_sha256=endpoint, device="cuda", metrics=list(METRICS),
                                        panels=panels, files=files, qualifies=qualifies, selected=chosen))

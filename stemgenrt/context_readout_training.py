@@ -130,7 +130,7 @@ def step(p,base,pair,models,opts,items,address,seen):
     return {"address":address,"audio":identity,"training_device":str(device),"arms":reports}
 
 
-def run_study(method,make_students,take_step,evaluation,description):
+def run_study(method,make_students,take_step,evaluation,description,*,extra_model=None,parent_key="peers"):
     ap=argparse.ArgumentParser(description=description)
     ap.add_argument("stage",choices=("fit","replay","score","report"))
     ap.add_argument("--plan",type=Path,required=True)
@@ -156,12 +156,14 @@ def run_study(method,make_students,take_step,evaluation,description):
     device=audio.training_device(p)
     configure(p["seed"],device)
     models=systems(p,device)
+    if extra_model is not None:
+        models=(*models,extra_model(p,device))
     if a.stage=="score":
         evaluation.collect(p,a.sha256,a.output,models,a.panel)
     else:
         with record_lock(a.output/"fit.lock"):
             fit_or_replay(p,a.sha256,a.output,models,a.stage,a.stop_after,method=method,make_students=make_students,
-                          take_step=take_step,state_signatures=signatures,track_key="fit_tracks")
+                          take_step=take_step,state_signatures=signatures,track_key="fit_tracks",parent_key=parent_key)
 
 
 def main():

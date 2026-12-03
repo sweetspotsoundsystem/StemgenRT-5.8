@@ -7,13 +7,13 @@ from .peer_readout_training import allowed,read,record_lock,save,sha
 PAIRS=(("context","parent"),("current","parent"),("context","current"),("context","haar"),("current","haar"))
 
 
-def collect(p,digest,out,models,panel,*,method=method,extended_parents=None,previous_roles=(("subband","haar"),)):
+def collect(p,digest,out,models,panel,*,method=method,extended_parents=None,previous_roles=(("subband","haar"),),parent_key="peers",outputs_for_audio=None):
     end=read(out/"endpoint.json")
     h=sha(out/"endpoint.json")
     saved=out/"paired.pt"
     if end["plan_sha256"]!=digest or sha(saved)!=end["checkpoint_sha256"]:
         raise ValueError("Require both completed contextual GPU fits")
-    heads=[method.deploy(saved,end["checkpoint_sha256"],arm,p["peers"]).cuda() for arm in method.RECIPE.arms]
+    heads=[method.deploy(saved,end["checkpoint_sha256"],arm,p[parent_key]).cuda() for arm in method.RECIPE.arms]
     tracks=models[0]
     if panel=="development":
         ref=p["valid"]
@@ -36,7 +36,7 @@ def collect(p,digest,out,models,panel,*,method=method,extended_parents=None,prev
                 old=read(previous["path"])
                 if sha(previous["path"])!=previous["sha256"] or any(old[k]!=v for k,v in item.items()):
                     raise ValueError("Different prior model or artist")
-                row=bounded.measure(p,models,pair,heads,tracks[item["id"]],item,seen,roles=method.RECIPE.arms,history_samples=method.HISTORY,extended_parents=extended_parents)
+                row=bounded.measure(p,models,pair,heads,tracks[item["id"]],item,seen,roles=method.RECIPE.arms,history_samples=method.HISTORY,extended_parents=extended_parents,outputs_for_audio=outputs_for_audio)
                 if old["signal"]!=row["signal"] or old["active"]!=row["active"]:
                     raise ValueError("Reference waveform measurements changed")
                 np.testing.assert_allclose(old["errors"][old["roles"].index("parent")],row["errors"][0],rtol=1e-12,atol=1e-12)
