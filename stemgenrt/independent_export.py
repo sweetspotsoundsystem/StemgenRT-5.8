@@ -59,6 +59,9 @@ class _IndependentStreamingWrapper(nn.Module):
         self.bounded_readout = copy.deepcopy(model.bounded_readout)
         self.context_readout = copy.deepcopy(model.context_readout)
         self.spectral_readout = copy.deepcopy(model.spectral_readout)
+        self.spectral_confidence = copy.deepcopy(model.spectral_confidence)
+        if self.spectral_confidence is not None:
+            self.global_indices = [self.contract["state_names"].index(s+"_global_hidden") for s in SOURCE_ORDER[:3]]
         self.bass_history_index = self.contract["state_names"].index("bass_audio_history")
         self.children_by_source = nn.ModuleDict({source: _exporter(getattr(model, source)).make_export_copy(
             getattr(model, source)) for source in SOURCE_ORDER[:3]})
@@ -116,7 +119,11 @@ class _IndependentStreamingWrapper(nn.Module):
             bass,vocals=self.context_readout(physical,*(v[:,0] for v in estimates),past)
             estimates[1],estimates[2]=bass[:,None],vocals[:,None]
         if self.spectral_readout is not None:
-            bass, vocals, past = self.spectral_readout.export_hop(physical, *(v[:,0] for v in estimates), states[-1])
+            drum, original_bass, original_vocals = (v[:,0] for v in estimates)
+            bass, vocals, past = self.spectral_readout.export_hop(physical, drum, original_bass, original_vocals, states[-1])
+            if self.spectral_confidence is not None:
+                memory = torch.cat([next_states[i][-1] for i in self.global_indices],dim=-1).unsqueeze(1)
+                bass, vocals = self.spectral_confidence(physical,drum,original_bass,original_vocals,bass,vocals,memory)
             estimates[1], estimates[2] = bass[:,None], vocals[:,None]
             next_states.append(past)
         other = physical - ((estimates[0][:, 0] + estimates[1][:, 0]) + estimates[2][:, 0])

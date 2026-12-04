@@ -12,12 +12,12 @@ from .peer_readout_training import allowed
 SAMPLED_HOPS = 32
 
 
-def sampled_hops(address, hop_count, seed):
-    identity = json.dumps([seed, "spectral-hops", address], sort_keys=True, separators=(",", ":")).encode()
+def sampled_hops(address, hop_count, seed, *, count=SAMPLED_HOPS, purpose="spectral-hops"):
+    identity = json.dumps([seed, purpose, address], sort_keys=True, separators=(",", ":")).encode()
     rng = np.random.default_rng(int.from_bytes(hashlib.sha256(identity).digest(), "big"))
-    if hop_count < SAMPLED_HOPS:
-        raise ValueError("The registered crop needs at least 32 scored hops")
-    edges = np.linspace(0, hop_count, SAMPLED_HOPS + 1, dtype=np.int64)
+    if not 1 <= count <= hop_count:
+        raise ValueError("Require at least one scored hop in each sampling stratum")
+    edges = np.linspace(0, hop_count, count + 1, dtype=np.int64)
     return rng.integers(edges[:-1], edges[1:]).tolist()
 
 
@@ -32,19 +32,24 @@ def students(device):
 
 
 @torch.no_grad()
-def parent_audio(models, wave, warm):
+def parent_audio(models, wave, warm, *, return_memory=False):
     # Preserve the original split between warmup and scored input. The first emitted hop
     # in the second render supplies the final 128 warmup samples for the new output history.
     extended = [wave[..., warm - method.HISTORY:]]
+    memory = []
     scored = wave[..., warm:]
     for child in (models[2], models[3], models[4]):
         prefix = child.render(wave[..., :warm])
-        suffix = child.render(F.pad(scored, (0, method.HOP)), prefix.state)
+        suffix = child.render(F.pad(scored, (0, method.HOP)), prefix.state, return_memory=return_memory)
+        if return_memory:
+            suffix, sequence = suffix
+            memory.append(sequence[:, 1:])
         if not torch.equal(suffix.delayed_mixture[..., method.HOP:], scored):
             raise ValueError("The parent lost physical alignment at the scored boundary")
         warm_output = prefix.deployed[:, 0, ..., -(method.HISTORY - method.HOP):]
         extended.append(torch.cat((warm_output, suffix.deployed[:, 0]), dim=-1))
-    return torch.stack(extended, dim=1)
+    physical = torch.stack(extended, dim=1)
+    return (physical, torch.cat(memory, dim=-1)) if return_memory else physical
 
 
 def spectral_loss(carriers, change, bass_ref, vocal_ref, other_ref):

@@ -100,7 +100,7 @@ class CausalBandBackbone(nn.Module):
             values.append(module(chunk.permute(0, 1, 3, 2, 4, 5).flatten(3)))
         return torch.cat(values, dim=2)
 
-    def temporal_context(self, encoded, local_hidden, global_hidden):
+    def temporal_context(self, encoded, local_hidden, global_hidden, *, return_memory=False):
         batch, frames = encoded.shape[:2]
         bands = self.input_norm(F.silu(encoded) + self.band_identity)
         locals_out, globals_out = [], []
@@ -110,12 +110,13 @@ class CausalBandBackbone(nn.Module):
             temporal = temporal.reshape(batch, self.band_count, frames, self.width).permute(0, 2, 1, 3)
             bands = self.local_norm[index](bands + temporal)
             projected = self.global_in[index](bands.flatten(2))
-            shared, global_state = self.global_memory[index](projected, global_hidden[index:index + 1])
-            shared = self.global_norm[index](projected + shared)
+            memory, global_state = self.global_memory[index](projected, global_hidden[index:index + 1])
+            shared = self.global_norm[index](projected + memory)
             bands = bands + self.global_out[index](shared).reshape(batch, frames, self.band_count, self.width)
             locals_out.append(local_state)
             globals_out.append(global_state)
-        return bands, torch.cat(locals_out), torch.cat(globals_out), shared
+        result = bands, torch.cat(locals_out), torch.cat(globals_out), shared
+        return (*result, memory) if return_memory else result
 
     def decode_masks(self, bands):
         batch, frames = bands.shape[:2]
@@ -127,10 +128,10 @@ class CausalBandBackbone(nn.Module):
             masks.append(value.permute(0, 1, 3, 4, 2, 5, 6).flatten(4, 5))
         return torch.cat(masks, dim=4)
 
-    def forward(self, features, local_hidden, global_hidden):
-        bands, local, glob, _ = self.temporal_context(
-            self.encode_features(features), local_hidden, global_hidden)
-        return self.decode_masks(bands), local, glob
+    def forward(self, features, local_hidden, global_hidden, *, return_memory=False):
+        bands, local, glob, _, *memory = self.temporal_context(
+            self.encode_features(features), local_hidden, global_hidden, return_memory=return_memory)
+        return self.decode_masks(bands), local, glob, *memory
 
     def dense_macs(self):
         band, glob, count, layers = self.width, self.global_width, self.band_count, self.layers
@@ -163,7 +164,7 @@ class LongAnalysisBandBackbone(CausalBandBackbone):
             nn.init.zeros_(module.weight)
             self.long_encoders.append(module)
 
-    def forward(self, features, local_hidden, global_hidden, long_features):
+    def forward(self, features, local_hidden, global_hidden, long_features, *, return_memory=False):
         require(long_features is not None, "Long vocal analysis requires its past magnitude features")
         batch, frames = features.shape[:2]
         values = []
@@ -172,8 +173,8 @@ class LongAnalysisBandBackbone(CausalBandBackbone):
             chunk = chunk.reshape(batch, frames, 2, last - first, width)
             values.append(module(chunk.permute(0, 1, 3, 2, 4).flatten(3)))
         encoded = self.encode_features(features) + torch.cat(values, dim=2)
-        bands, local, glob, _ = self.temporal_context(encoded, local_hidden, global_hidden)
-        return self.decode_masks(bands), local, glob
+        bands, local, glob, _, *memory = self.temporal_context(encoded, local_hidden, global_hidden, return_memory=return_memory)
+        return self.decode_masks(bands), local, glob, *memory
 
     def dense_macs(self):
         return super().dense_macs() + 2 * 2049 * self.width

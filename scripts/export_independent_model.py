@@ -71,6 +71,10 @@ def native_fixture(model, output, report, checkpoints):
         reference = "Native PyTorch causal waveform correction with physical output alignment and six preceding mixture hops"
     if getattr(model,"spectral_readout",None) is not None:
         reference = "Native PyTorch source-spectrum correction with carried mixture and stem history"
+    if getattr(model,"spectral_confidence",None) is not None:
+        reference = "Native PyTorch source-spectrum correction gated by the three aligned specialist memories"
+    if "fader_training" in checkpoints.get("bass", {}):
+        reference = "Fader-trained PyTorch specialists with a carried Bass FIR, one flush and exact residual Other"
     write(output / "independent-pytorch.json", {
         "format": "SGRTG001: LE uint32 case count, then LE uint32 frames, input[2,T], deployed[4,2,T] LE float32",
         "fixture_sha256": ck.file_sha256(path), "generator_sha256": ck.file_sha256(__file__),
@@ -100,6 +104,8 @@ def main():
     parser.add_argument("--vocal-low-rate-repeat", nargs=5,
                         metavar=("ORIGINAL", "ORIGINAL_SHA256", "REPEAT", "REPEAT_SHA256", "ARM"),
                         help="Use the original or repeated low-rate vocal EMA, or their parameter midpoint")
+    parser.add_argument("--fader-null", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
+                        help="Export the matched supervised or difference Bass-fader fine-tune")
     parser.add_argument("--bass-vocal-coupling",nargs=3,metavar=("CHECKPOINT","SHA256","ARM"),
                         help="Load the two simultaneously trained Bass and Vocals output heads")
     parser.add_argument("--drum-waveform-gains", nargs=3, metavar=("WEIGHTS","SHA256","ARM"),
@@ -121,6 +127,8 @@ def main():
                         help="Apply a fitted vocal continuation average after preparing the registered Bass and Drums")
     parser.add_argument("--vocal-continuation", action="append", nargs=3, metavar=("RECIPE", "CHECKPOINT", "SHA256"),
                         help="A full training endpoint used by the fitted vocal average; supply all four recipes")
+    parser.add_argument("--spectral-confidence", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
+                        help="Use the matched positive or signed confidence gate with its real spectral gain checkpoint")
     parser.add_argument("--spectral-readout", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
                         help="Use a GPU-trained gain or phase-aware spectral reassignment model")
     parser.add_argument("--context-readout", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
@@ -408,9 +416,26 @@ def main():
                 "training":provenance["bass_vocal_residual_training"],"state_sha256":ck.state_sha256(child.state_dict()),
                 "starting_checkpoint":checkpoints[source]}
             children[source]=child
+    if args.fader_null:
+        from stemgenrt import fader_null, fader_training
+        if gate is not None:
+            parser.error("Fader-trained heads require the embedded filtered Bass specialist")
+        path, digest, arm = args.fader_null
+        starting = torch.nn.ModuleDict({s: children[s] for s in fader_null.SOURCES[:3]})
+        fitted = fader_training.deploy(starting, path, digest, arm)
+        for stem, child in fitted.items():
+            info = child.provenance
+            checkpoints[stem] = {**checkpoints[stem], "role":"fader_null_"+arm, "starting_checkpoint":checkpoints[stem],
+                "updates":fader_training.STEPS, "parent_updates":info["parent_training_updates"],
+                "total_updates":info["training_updates"], "state_sha256":ck.state_sha256(child.state_dict()),
+                "fader_training":info["fader_training"]}
+            children[stem] = child
     readout=None
     context=None
     spectral=None
+    confidence=None
+    if args.spectral_confidence and (not args.spectral_readout or args.spectral_readout[2]!="gain"):
+        parser.error("Spectral confidence requires its original real-gain readout")
     if sum(bool(x) for x in (args.bounded_readout,args.context_readout,args.spectral_readout))>1:
         parser.error("Choose one shared Bass and Vocal readout")
     if args.bounded_readout or args.context_readout or args.spectral_readout:
@@ -430,7 +455,13 @@ def main():
             active=spectral
         for s in ("bass","vocals"):
             checkpoints[s]["shared_output_readout"]=active.specification()
-    model = IndependentStems(**children,bass_gate=gate,bounded_readout=readout,context_readout=context,spectral_readout=spectral)
+    if args.spectral_confidence:
+        from stemgenrt import spectral_confidence
+        confidence=spectral_confidence.deploy(*args.spectral_confidence,{**peers,"spectral_gain":args.spectral_readout[1]})
+        for s in ("bass","vocals"):
+            checkpoints[s]["spectral_confidence"]=confidence.specification()
+    model = IndependentStems(**children,bass_gate=gate,bounded_readout=readout,context_readout=context,
+                             spectral_readout=spectral,spectral_confidence=confidence)
     args.output.mkdir(parents=True)
     report = export_fp32(model, args.output / "model.onnx")
     write(args.output / "model.json", report)
