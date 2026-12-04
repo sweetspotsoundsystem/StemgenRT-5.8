@@ -26,7 +26,7 @@ def excess(mix,original,predicted):
 
 
 @torch.inference_mode()
-def measure(p,models,pair,readouts,track,item,seen,*,roles=method.RECIPE.arms,history_samples=0):
+def measure(p,models,pair,readouts,track,item,seen,*,roles=method.RECIPE.arms,history_samples=0,extended_parents=None):
     check_track(track,item);w=p["warmup_samples"];device=next(pair.parameters()).device
     errors=torch.zeros(3,10,dtype=torch.float64,device=device);sig=torch.zeros(8,dtype=torch.float64,device=device)
     active=torch.zeros(3,dtype=torch.int64,device=device);window=torch.hann_window(2048,periodic=True,dtype=torch.float64,device=device);peak=0.
@@ -36,9 +36,18 @@ def measure(p,models,pair,readouts,track,item,seen,*,roles=method.RECIPE.arms,hi
         truth=torch.stack((b,v,o,.25*o,b,v,torch.zeros_like(b),torch.zeros_like(v)))[...,w:].double()
         power=truth.square().sum((1,2));power[6:]=mix[4:].double().square().sum((1,2));sig+=power
         active+=truth[:3,:,:176400].reshape(3,2,4,44100).square().mean((1,3)).ge(1e-5).sum(1)
-        drums=render(models[2],audio,w);base=waves.emit(pair,audio,w)
-        past=(audio[...,w-history_samples:w],) if history_samples else ()
-        all_outputs=[base,*[head(mix,drums,*base,*past) for head in readouts]]
+        if extended_parents is None:
+            drums=render(models[2],audio,w);base=waves.emit(pair,audio,w)
+            past=(audio[...,w-history_samples:w],) if history_samples else ()
+            all_outputs=[base,*[head(mix,drums,*base,*past) for head in readouts]]
+        else:
+            extended=extended_parents(models,audio,w)
+            physical,drums,bass,vocals=extended[...,history_samples:].unbind(1)
+            if not torch.equal(physical,mix):
+                raise ValueError("The spectral scoring history changed the physical mixture")
+            base=(bass,vocals)
+            history=extended[...,:history_samples]
+            all_outputs=[base,*[head(mix,drums,*base,history)[:2] for head in readouts]]
         for i,(bb,vv) in enumerate(all_outputs):
             if i:peak=max(peak,excess(mix,base,(bb,vv)))
             other=mix[:2]-((drums[:2]+bb[:2])+vv[:2])
