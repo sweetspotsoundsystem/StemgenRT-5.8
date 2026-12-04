@@ -15,7 +15,7 @@ def db(before,after):
 def artist(row,candidate,reference,frames):
     song=row["song"];older=song["errors"][reference];new=song["errors"][candidate]
     ordinary=[db(a,b) if s/(2*song["frames"])>1e-5 else None for a,b,s in zip(older,new,song["signal"],strict=True)]
-    joint=np.mean(ordinary[:2]) if None not in ordinary[:2] else None
+    joint=(ordinary[0] + ordinary[1]) / 2 if None not in ordinary[:2] else None
     values=[*ordinary,joint]
     for i in range(4):
         enabled=[r for r in row["probes"] if r["signal"][i]/(2*frames)>1e-5]

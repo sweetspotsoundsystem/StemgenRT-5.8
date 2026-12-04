@@ -58,3 +58,29 @@ def test_isolation_empty_bank_and_invalid_geometry(lib):
     with pytest.raises(ValueError):copy.process(d,b)
     with pytest.raises(ValueError):km.KickMemory(lib,np.full((1,km.WIDTH),-1.))
     e.close()
+
+
+def test_joint_artist_improvement_count_survives_report_serialization():
+    import json
+    from stemgenrt.kick_memory_report import aggregate
+
+    row = {
+        "item": {"root": "example"},
+        "song": {
+            "frames": 128,
+            "signal": [1, 1, 1, 1],
+            "errors": {
+                "original": [2, 2, 2, 2],
+                "same": [1, 1, 2, 2],
+                "foreign": [4, 4, 2, 2],
+            },
+        },
+        "probes": [],
+    }
+    report = aggregate([row], {"scored_samples": 128, "seed": 3})
+    stored = json.loads(json.dumps(report, allow_nan=False))
+    for comparison, count in (("same_vs_original", 1), ("same_vs_foreign", 1),
+                              ("foreign_vs_original", 0)):
+        joint = stored[comparison]["bass_drums"]
+        assert type(joint["improved_artists"]) is int
+        assert joint["improved_artists"] == count
