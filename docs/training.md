@@ -587,3 +587,10 @@ The same-song kick comparison uses the original frozen Drums, filtered Bass and 
 Build the shared library with `stemgenrt.kick_memory.build_library(output)` and open it with `stemgenrt.kick_memory.library(output)`. Call `KickMemory(lib, external_profiles).process(drums, bass)` with aligned 128-sample stereo hops. The first correction is for same-song memory and the second for the external-song control. Add a correction to Drums, subtract it from Bass and compute Other from the aligned mix. The original ONNX specialist graph provides the three unmodified estimates.
 
 `scripts/evaluate_kick_memory.py` runs the donors, development, transfer and report stages of a registered comparison. Supply the plan, its SHA-256, the output directory and the compiled library for inference. The assessment checks every original song sample against the preceding full-song baseline and reports matched artist intervals, cold-start coverage, isolated-source losses and the Bass fader null.
+
+
+### Paired Bass and Drums swaps
+
+To measure how the frozen separator responds when only one instrument changes, run `python -m stemgenrt.stem_swap_evaluation score --plan <plan.json> --sha256 <digest> --output <directory>` with the registered CUDA device. Use the same arguments with `report` to summarize the saved artist measurements. The evaluation uses the existing specialist weights and performs zero optimizer updates.
+
+Each group crosses two real Bass passages with two Drums passages over the same backing. Both passages serve in turn as the original backing. The four mixes and an identical-input control share warmup, a gain and the streaming delay. Reference measurements identify low drum attacks and stable Bass sections. The reported leakage is the change in the held instrument estimate relative to the known change in the other instrument. It is measured in dB, with more negative values indicating better isolation. Artist-paired confidence intervals compare the two directions.
