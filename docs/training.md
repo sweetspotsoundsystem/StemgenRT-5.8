@@ -594,3 +594,13 @@ Build the shared library with `stemgenrt.kick_memory.build_library(output)` and 
 To measure how the frozen separator responds when only one instrument changes, run `python -m stemgenrt.stem_swap_evaluation score --plan <plan.json> --sha256 <digest> --output <directory>` with the registered CUDA device. Use the same arguments with `report` to summarize the saved artist measurements. The evaluation uses the existing specialist weights and performs zero optimizer updates.
 
 Each group crosses two real Bass passages with two Drums passages over the same backing. Both passages serve in turn as the original backing. The four mixes and an identical-input control share warmup, a gain and the streaming delay. Reference measurements identify low drum attacks and stable Bass sections. The reported leakage is the change in the held instrument estimate relative to the known change in the other instrument. It is measured in dB, with more negative values indicating better isolation. Artist-paired confidence intervals compare the two directions.
+
+
+### Prospective sustained-Bass comparison
+
+Run `python -m stemgenrt.sustain_replication score --plan <plan.json> --sha256 <digest> --output <directory>` on the registered CUDA device, then run the `report` stage. Selection uses isolated recorded stems before separator inference. Disjoint passage pairs are chosen on reference activity and natural level difference. The louder changing instrument is attenuated uniformly across both performances and both backings so its change energy equals that of the other instrument during sustained bass. All four mixes and the original-input sham share the same streaming state history before the edit. The report compares both leakage directions with paired artist intervals and records the realized level mismatch in dB.
+
+
+### Independent studio recordings
+
+Install the `training` and `studio-eval` extras to run `python -m stemgenrt.studio_sustain score --plan <plan.json> --sha256 <digest> --output <directory>`. Use the same arguments with `report` to obtain the primary artist contrast. The source is a pinned RawStems archive revision. The evaluator authenticates individual FLAC members and their decoded PCM, constructs a fixed mix from a kick microphone, an overhead microphone, Bass and backing, and matches the two source interventions during recorded sustained-Bass regions. All artists and reference-only choices are committed before separator inference. Metadata, checksums and scores are retained. The original source audio is used locally and stays out of distributions. An effect on these constructed mixes measures interference sensitivity. Estimating full-song separation gains requires evaluation on untouched music.
