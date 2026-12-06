@@ -618,3 +618,9 @@ The full-song assessment carries each model from the first sample through the la
 Use the public independent exporter with the original three parents, the filtered Bass agreement gate, and `--source-consistency <checkpoint> <sha256> <supervised|difference>`. Its model description records the fitted Bass checksum, trained transformation, parent states, and exact update count.
 
 For independent polarity flips, the held-artist report also gives the energy of the constant response, the response with Drums sign, and the response with the product of Drums and Bass signs. It separately measures waveform error in the retained Bass-sign component. These four measurements distinguish suppressing unwanted spill from losing the intended Bass. Every component uses the same four physical inputs and saved artist-level comparisons.
+
+## Past-cycle Bass feasibility study
+
+The cycle evaluator asks whether the Bass specialist's own recent waveform can preserve a pitched note while a drum competes with it. It compares the frozen output, attenuation of the low band, and replacement of the same amount of low-band audio by a past cycle. Each method uses the same estimated Bass and Drums. The fixed gate measures past stereo periodicity and the increase in low drum energy. Both correction paths crossfade at hop boundaries. The processor retains 4,096 samples of each input across blocks and needs no future hop.
+
+Use `python -m stemgenrt.bass_cycle_evaluation score --plan <plan.json> --sha256 <digest> --output <directory>` with the registered CUDA device. Use `report` to aggregate the per-artist measurements. The study scores original recorded excerpts, a physical +3 dB change of the recorded Drums, and isolated and absent Bass. Other receives the opposite correction to keep the mix sum exact. The protocol makes zero optimizer updates. A positive excerpt result would motivate a trained and timed streaming candidate.
