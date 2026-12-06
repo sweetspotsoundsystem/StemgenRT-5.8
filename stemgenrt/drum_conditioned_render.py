@@ -16,17 +16,29 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     for name in ("plan","checkpoint","audio","output"):cli.add_argument("--"+name,type=Path,required=True)
     cli.add_argument("--plan-sha256",required=True);cli.add_argument("--checkpoint-sha256",required=True)
-    cli.add_argument("--arm",choices=("second_pass","direct"),default="second_pass")
+    cli.add_argument("--arm",help="Choose a practical model arm from the registered plan")
     a=cli.parse_args();p=read(a.plan)
-    if sha(a.plan)!=a.plan_sha256 or p["schema"]!="drum-conditioned-bass-v1":raise ValueError("Changed model plan")
+    if sha(a.plan)!=a.plan_sha256:raise ValueError("Changed model plan")
+    if p["schema"]=="single-pass-conditioned-bass-v1":
+        from . import single_pass_bass as student
+        arm=a.arm or "distilled"
+        if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
+        load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
+        render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="drum-conditioned-bass-v1":
+        arm=a.arm or "second_pass"
+        if arm not in ("second_pass","direct"):cli.error("Select a practical cascade arm")
+        load=lambda:method.calibrated(p,a.checkpoint,a.checkpoint_sha256,"cuda",plan_sha256=a.plan_sha256)
+        render=lambda peers,w,weights:method.render(peers,w,"cuda",weights,arm)
+    else:raise ValueError("Unrecognized Bass model plan")
     if not torch.cuda.is_available():raise RuntimeError("The cascade renderer requires CUDA")
     configure(p["seed"],"cuda")
     with sf.SoundFile(a.audio) as handle:
         if handle.samplerate!=44100 or handle.channels!=2 or not len(handle):raise ValueError("Use stereo 44.1 kHz audio")
         wave=torch.from_numpy(np.ascontiguousarray(handle.read(dtype="float32",always_2d=True).T))[None]
-    weights=method.calibrated(p,a.checkpoint,a.checkpoint_sha256,"cuda",plan_sha256=a.plan_sha256)
+    weights=load()
     peers=fader_null.peer_models(systems(p,"cuda"))
-    outputs=method.render(peers,wave,"cuda",weights,a.arm)[0]
+    outputs=render(peers,wave,weights)[0]
     a.output.mkdir(parents=True,exist_ok=False)
     for stem,samples in zip(fader_null.SOURCES,outputs,strict=True):
         sf.write(a.output/(stem+".wav"),samples.numpy().T,44100,subtype="FLOAT")

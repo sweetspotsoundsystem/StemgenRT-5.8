@@ -20,9 +20,9 @@ def per_artist(row,candidate,base):
     return metrics
 
 
-def cohort(docs,seed):
+def cohort(docs,seed,*,comparisons=COMPARISONS):
     reports={}
-    for a,b in COMPARISONS:
+    for a,b in comparisons:
         data=[(d["item"]["root"],per_artist(d,a,b)) for d in docs];table={}
         for metric in data[0][1]:
             groups={root:np.array([v[metric] for r,v in data if r==root and v[metric] is not None])
