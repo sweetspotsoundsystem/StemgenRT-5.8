@@ -75,6 +75,8 @@ def native_fixture(model, output, report, checkpoints):
         reference = "Native PyTorch source-spectrum correction gated by the three aligned specialist memories"
     if "fader_training" in checkpoints.get("bass", {}):
         reference = "Fader-trained PyTorch specialists with a carried Bass FIR, one flush and exact residual Other"
+    if "source_consistency" in checkpoints.get("bass", {}):
+        reference = "PyTorch Bass head trained on controlled instrument transforms, with its carried FIR and residual Other"
     write(output / "independent-pytorch.json", {
         "format": "SGRTG001: LE uint32 case count, then LE uint32 frames, input[2,T], deployed[4,2,T] LE float32",
         "fixture_sha256": ck.file_sha256(path), "generator_sha256": ck.file_sha256(__file__),
@@ -104,7 +106,10 @@ def main():
     parser.add_argument("--vocal-low-rate-repeat", nargs=5,
                         metavar=("ORIGINAL", "ORIGINAL_SHA256", "REPEAT", "REPEAT_SHA256", "ARM"),
                         help="Use the original or repeated low-rate vocal EMA, or their parameter midpoint")
-    parser.add_argument("--fader-null", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
+    bass_response = parser.add_mutually_exclusive_group()
+    bass_response.add_argument("--source-consistency", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
+                               help="Export one Bass arm trained on independent source transformations")
+    bass_response.add_argument("--fader-null", nargs=3, metavar=("CHECKPOINT","SHA256","ARM"),
                         help="Export the matched supervised or difference Bass-fader fine-tune")
     parser.add_argument("--bass-vocal-coupling",nargs=3,metavar=("CHECKPOINT","SHA256","ARM"),
                         help="Load the two simultaneously trained Bass and Vocals output heads")
@@ -430,6 +435,22 @@ def main():
                 "total_updates":info["training_updates"], "state_sha256":ck.state_sha256(child.state_dict()),
                 "fader_training":info["fader_training"]}
             children[stem] = child
+    if args.source_consistency:
+        from stemgenrt import source_consistency_training
+        if not args.bass_agreement_gate or args.bass_agreement_gate[-1] != "filtered":
+            parser.error("Source consistency uses the original filtered Bass specialist")
+        if any((args.bounded_readout,args.context_readout,args.spectral_readout,args.spectral_confidence)):
+            parser.error("The fitted source-consistency endpoint has a single Bass head correction")
+        path, digest, arm = args.source_consistency
+        starting = torch.nn.ModuleDict({s:children[s] for s in ("drums","bass","vocals")})
+        fitted = source_consistency_training.deploy(starting,path,digest,arm)
+        bass = fitted["bass"]
+        info = bass.provenance
+        checkpoints["bass"] = {**checkpoints["bass"], "role":"source_consistency_"+arm,
+            "starting_checkpoint":checkpoints["bass"], "updates":source_consistency_training.STEPS,
+            "parent_updates":info["parent_training_updates"], "total_updates":info["training_updates"],
+            "state_sha256":ck.state_sha256(bass.state_dict()), "source_consistency":info["source_consistency"]}
+        children["bass"] = bass
     readout=None
     context=None
     spectral=None
