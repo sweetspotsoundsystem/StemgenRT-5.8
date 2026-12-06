@@ -599,3 +599,8 @@ Each group crosses two real Bass passages with two Drums passages over the same 
 ### Prospective sustained-Bass comparison
 
 Run `python -m stemgenrt.sustain_replication score --plan <plan.json> --sha256 <digest> --output <directory>` on the registered CUDA device, then run the `report` stage. Selection uses isolated recorded stems before separator inference. Disjoint passage pairs are chosen on reference activity and natural level difference. The louder changing instrument is attenuated uniformly across both performances and both backings so its change energy equals that of the other instrument during sustained bass. All four mixes and the original-input sham share the same streaming state history before the edit. The report compares both leakage directions with paired artist intervals and records the realized level mismatch in dB.
+
+
+### Independent studio recordings
+
+Install the `training` and `studio-eval` extras to run `python -m stemgenrt.studio_sustain score --plan <plan.json> --sha256 <digest> --output <directory>`. Use the same arguments with `report` to obtain the primary artist contrast. The source is a pinned RawStems archive revision. The evaluator authenticates individual FLAC members and their decoded PCM, constructs a fixed mix from a kick microphone, an overhead microphone, Bass and backing, and matches the two source interventions during recorded sustained-Bass regions. All artists and reference-only choices are committed before separator inference. Metadata, checksums and scores are retained. The original source audio is used locally and stays out of distributions. An effect on these constructed mixes measures interference sensitivity. Estimating full-song separation gains requires evaluation on untouched music.
