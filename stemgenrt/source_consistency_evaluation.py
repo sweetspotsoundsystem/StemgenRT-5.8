@@ -19,15 +19,24 @@ def challenge(plan, tracks, item, groups, seen, device):
         power = float(truth[:,:,active].double().square().mean())
         count = int(active.sum())*2
         errors = {}
+        components = {}
         for role,peers in groups.items():
             output = method.render_bass(peers["bass"],waves,plan["warmup_samples"])
             errors[role] = float(method.contrast_energy(output,active,plan["method"])) * count
-        outcomes.append(dict(address=address,scored_values=count,reference_power=power,common_gain=gain,errors=errors))
+            if plan["method"] == "polarity":
+                fixed,drums,both,bass = method.polarity_components(output[:,:,active])
+                residuals = (fixed,drums,both,bass-truth[0,:,active].double())
+                components[role] = {k:float(v.square().sum()) for k,v in zip(method.POLARITY_COMPONENTS,residuals,strict=True)}
+        row = dict(address=address,scored_values=count,reference_power=power,common_gain=gain,errors=errors)
+        if components:
+            row["components"] = components
+        outcomes.append(row)
     return outcomes
 
 
 def compare_rows(rows,candidate,baseline,seed):
     by_corpus = {}
+    has_components = any("components" in entry for r in rows for entry in r["challenge"])
     for row in rows:
         domain = row["item"]["root"]
         effects = ordinary.effects(row,candidate,baseline)
@@ -38,6 +47,11 @@ def compare_rows(rows,candidate,baseline,seed):
         def error(role):
             return math.fsum(x["errors"][role] for x in active)
         vals["contrast_reduction"] = ordinary.gain(error(baseline),error(candidate)) if active else None
+        if has_components:
+            for component in method.POLARITY_COMPONENTS:
+                def summed(role):
+                    return math.fsum(x["components"][role][component] for x in active)
+                vals[component] = ordinary.gain(summed(baseline),summed(candidate)) if active else None
         by_corpus.setdefault(domain,[]).append(vals)
     result = {}
     for key in next(iter(by_corpus.values()))[0]:
@@ -67,6 +81,8 @@ def report(plan,digest,out):
             if (row["item"]!=item or row["plan_sha256"]!=digest or row["endpoint_sha256"]!=sha(endpoint) or
                     row["device"]!="cuda:0" or [q["address"] for q in row["challenge"]]!=plan["challenge"][item["id"]]):
                 raise ValueError("Incomplete or mismatched artist evidence")
+            if plan["method"] == "polarity" and any("components" not in entry for entry in row["challenge"]):
+                raise ValueError("Missing a registered polarity component")
             for k in ("supervised","difference"):
                 if any(row["song"]["errors"][k][j]!=row["song"]["errors"]["parent"][j] for j in (0,2)):
                     raise ValueError("A frozen Drums or Vocals waveform changed")

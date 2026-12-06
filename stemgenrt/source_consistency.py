@@ -62,6 +62,17 @@ def inputs(plan, tracks, address, seen):
     return torch.cat((waves, auxiliary[None])), torch.cat((truth, target[None])), active, gain
 
 
+POLARITY_COMPONENTS = ("constant", "drums_sign", "sign_interaction", "bass_sign_error")
+
+
+def polarity_components(values):
+    """Separate the four orthogonal responses to reversing the signs of two independent stems."""
+    if len(values) != 4:
+        raise ValueError("Require four Bass predictions ordered by Drums sign within Bass sign")
+    a,b,c,d = values.double().unbind()
+    return (a+b+c+d)/4, (a-b+c-d)/4, (a-b-c+d)/4, (a+b-c-d)/4
+
+
 def contrast_energy(output, active, method):
     """Measure error in the exact relationship between the four Bass outputs."""
     selected = output[:4, :, active].double()
@@ -71,8 +82,7 @@ def contrast_energy(output, active, method):
     if method != "polarity":
         raise ValueError("Unknown source transformation")
     # A sign-correct Bass estimate has only the Bass-odd coefficient in the four-cell transform.
-    a,b,c,d = selected.unbind()
-    forbidden = torch.stack(((a+b+c+d)/4, (a-b+c-d)/4, (a-b-c+d)/4))
+    forbidden = torch.stack(polarity_components(selected)[:3])
     return forbidden.square().mean()
 
 
