@@ -39,3 +39,32 @@ def test_artist_level_comparison_weights_corpora_equally():
     np.testing.assert_allclose(out["bass_sdr"]["ci95"],[5.,5.])
     assert out["contrast_reduction"]["mean"]==5. and out["drums_bass_sdr"]["mean"]==2.5
     assert out["bass_solo"]["mean"] is None
+
+
+def test_four_independent_walsh_components_reconstruct_each_source_sign():
+    values=torch.arange(24,dtype=torch.float64).reshape(4,2,3)/16.
+    c,d,x,b=response.polarity_components(values)
+    torch.testing.assert_close(torch.stack((c+d+x+b,c-d-x+b,c+d-x-b,c-d+x-b)),values)
+    torch.testing.assert_close(sum(t.square().sum() for t in (c,d,x,b)),values.square().sum()/4)
+    truth=b+torch.ones_like(b)*.125
+    measured=(b-truth).square().sum()
+    torch.testing.assert_close(measured,torch.tensor(b.numel()*.125**2,dtype=torch.float64))
+
+
+def test_polarity_challenge_reports_energy_in_all_three_wrong_responses(monkeypatch):
+    from stemgenrt import source_consistency_evaluation as assessment
+    base=torch.arange(16,dtype=torch.float32).reshape(2,8)/16
+    labels=torch.stack((base,base,-base,-base,base))
+    active=torch.ones(8,dtype=torch.bool)
+    monkeypatch.setattr(response,"inputs",lambda *args:(labels.clone(),labels,active,1.))
+    def render(drum,waves,warm):
+        signed=waves.clone()
+        signed[0]+=drum;signed[1]-=drum;signed[2]+=drum;signed[3]-=drum
+        return signed
+    monkeypatch.setattr(response,"render_bass",render)
+    plan={"method":"polarity","warmup_samples":128,"challenge":{"song":[{}]}}
+    row,=assessment.challenge(plan,{},{"id":"song"},{"test":{"bass":.25}},set(),"cpu")
+    comp=row["components"]["test"]
+    assert comp["drums_sign"]==1.
+    assert comp["constant"]==comp["sign_interaction"]==comp["bass_sign_error"]==0.
+    assert abs(row["errors"]["test"]-1/3)<1e-12

@@ -616,3 +616,5 @@ Both fitted arms begin at the same filtered Bass checkpoint and update only its 
 The full-song assessment carries each model from the first sample through the last partial hop. It compares the two fits and their common parent, measures the same transformation on separate artists, and also checks isolated and absent Bass and the residual Other output. The paired checkpoint retains both arms, Adam state, history and RNG state.
 
 Use the public independent exporter with the original three parents, the filtered Bass agreement gate, and `--source-consistency <checkpoint> <sha256> <supervised|difference>`. Its model description records the fitted Bass checksum, trained transformation, parent states, and exact update count.
+
+For independent polarity flips, the held-artist report also gives the energy of the constant response, the response with Drums sign, and the response with the product of Drums and Bass signs. It separately measures waveform error in the retained Bass-sign component. These four measurements distinguish suppressing unwanted spill from losing the intended Bass. Every component uses the same four physical inputs and saved artist-level comparisons.
