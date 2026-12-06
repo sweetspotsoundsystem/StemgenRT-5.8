@@ -3,6 +3,7 @@ import argparse
 import copy
 import hashlib
 import os
+import sys
 from pathlib import Path
 
 import torch
@@ -118,19 +119,20 @@ def step(p,tracks,base,students,opts,address,seen):
     return dict(address=address,audio=identity,training_device=str(device),arms=reports)
 
 
-def signatures(models,opts):
+def signatures(models,opts,select=parameters):
     out={}
     for arm,m in models.items():
-        slots={name+"/"+k:t for name,w in parameters(m).items() for k,t in opts[arm].state[w].items()}
-        out[arm]=dict(parameters=checkpoint.state_sha256(parameters(m)),adam=checkpoint.state_sha256(slots))
+        slots={name+"/"+k:t for name,w in select(m).items() for k,t in opts[arm].state[w].items()}
+        out[arm]=dict(parameters=checkpoint.state_sha256(select(m)),adam=checkpoint.state_sha256(slots))
     return out
 
 
-def fit(plan,digest,out,systems_,limit,*,replay=False):
+def fit(plan,digest,out,systems_,limit,*,replay=False,protocol=None):
+    protocol = sys.modules[__name__] if protocol is None else protocol
     base=fader.peer_models(systems_)
     if next(base.parameters()).device.type!="cuda" or not torch.cuda.is_available():
         raise ValueError("Fader fitting requires CUDA")
-    options=dict(recipe=RECIPE,parameters=parameters,learning_rate=LR)
+    options=dict(recipe=protocol.RECIPE,parameters=protocol.parameters,learning_rate=protocol.LR)
     models,opts=paired.new_students(base,**options,capturable=True)
     initial=checkpoint.state_sha256(base.state_dict())
     recovery.check_runtime(plan,digest,out,create=not replay)
@@ -138,37 +140,37 @@ def fit(plan,digest,out,systems_,limit,*,replay=False):
     path=first if replay else saved
     hist=[];seen=set()
     if path.exists():
-        hist=paired.restore_students(path,models,opts,plan_sha256=digest,target=RECIPE.targets[0],parents=plan["peers"],
+        hist=paired.restore_students(path,models,opts,plan_sha256=digest,target=protocol.RECIPE.targets[0],parents=plan["peers"],
             base_state_sha256=initial,schedule=plan["schedule"],runtime_device="cuda",**options)
-        print("Restored both GPU fader models at",len(hist),flush=True)
-    def second():return dict(plan_sha256=digest,update=hist[-1],states=signatures(models,opts))
+        print("Restored both GPU models at",len(hist),flush=True)
+    def second():return dict(plan_sha256=digest,update=hist[-1],states=signatures(models,opts,protocol.parameters))
     if replay:
         if len(hist)!=1 or sha(first)!=read(out/"endpoint.json")["first_sha256"]:raise ValueError("First checkpoint differs")
-        hist.append(step(plan,systems_[0],base,models,opts,plan["schedule"][1],seen))
-        if second()!=read(out/"step-two.json"):raise ValueError("Fader second optimizer update did not reproduce exactly")
-        save(out/"recovery-verification.json",dict(plan_sha256=digest,first_sha256=sha(first),second_update_exact=True,states=signatures(models,opts),device="cuda"))
+        hist.append(protocol.step(plan,systems_[0],base,models,opts,plan["schedule"][1],seen))
+        if second()!=read(out/"step-two.json"):raise ValueError("Second optimizer update did not reproduce exactly")
+        save(out/"recovery-verification.json",dict(plan_sha256=digest,first_sha256=sha(first),second_update_exact=True,states=signatures(models,opts,protocol.parameters),device="cuda"))
         return
     if len(hist)==1:recovery.first_checkpoint(saved,first)
     if len(hist)==2:save(out/"step-two.json",second())
     for i,addr in enumerate(plan["schedule"][len(hist):limit],len(hist)+1):
-        row=step(plan,systems_[0],base,models,opts,addr,seen);hist.append(row)
+        row=protocol.step(plan,systems_[0],base,models,opts,addr,seen);hist.append(row)
         if i==1 and any(row["arms"]["supervised"][k]!=row["arms"]["difference"][k] for k in ("supervised","null")):
             raise ValueError("Matched models did not start at identical output waveforms")
         if i<=2 or i%4==0 or i==limit:
-            paired.save_step(saved,models,opts,plan["peers"],initial,digest,RECIPE.targets[0],STEPS,hist,recipe=RECIPE,parameters=parameters)
+            paired.save_step(saved,models,opts,plan["peers"],initial,digest,protocol.RECIPE.targets[0],protocol.STEPS,hist,recipe=protocol.RECIPE,parameters=protocol.parameters)
             if i==1:recovery.first_checkpoint(saved,first)
             if i==2:save(out/"step-two.json",second())
-        print("Paired CUDA fader update",i,addr["artist"],flush=True)
-    if len(hist)==STEPS:
+        print("Paired CUDA update",i,addr["artist"],flush=True)
+    if len(hist)==protocol.STEPS:
         digest_weights=sha(saved)
         states={}
-        for arm in RECIPE.arms:
-            chk=deploy(base,saved,digest_weights,arm)
+        for arm in protocol.RECIPE.arms:
+            chk=protocol.deploy(base,saved,digest_weights,arm)
             states[arm]={s:checkpoint.state_sha256(m.state_dict()) for s,m in chk.items()}
             if states[arm]!={s:checkpoint.state_sha256(m.state_dict()) for s,m in models[arm].items()}:
                 raise ValueError("Deployment differs from the CUDA endpoint")
         save(out/"endpoint.json",dict(plan_sha256=digest,checkpoint_sha256=digest_weights,first_sha256=sha(first),
-             runtime_sha256=sha(out/"fit-identity.json"),steps=STEPS,device="cuda",arms=states))
+             runtime_sha256=sha(out/"fit-identity.json"),steps=protocol.STEPS,device="cuda",arms=states))
 
 
 def check_plan(p,digest,path):

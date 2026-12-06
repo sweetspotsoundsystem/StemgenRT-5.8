@@ -101,8 +101,9 @@ def probes(p, track, item, groups, seen, device):
     return rows
 
 
-def collect(p,digest,out,models,panel):
-    from . import fader_training as training
+def collect(p,digest,out,models,panel,*,training=None,challenge=None):
+    if training is None:
+        from . import fader_training as training
     endpoint=out/"endpoint.json";end=read(endpoint);weights=out/"paired.pt"
     if end["plan_sha256"]!=digest or end["checkpoint_sha256"]!=sha(weights):
         raise ValueError("The song comparison requires both registered completed fits")
@@ -128,7 +129,10 @@ def collect(p,digest,out,models,panel):
                 seen.add(track.track_id)
                 score=full_song(track,ensembles,device)
                 guards=probes(p,track,item,ensembles,seen,device)
-                save(path,ident|dict(media_sha256=checks,song=score,probes=guards))
+                row=ident|dict(media_sha256=checks,song=score,probes=guards)
+                if challenge is not None:
+                    row["challenge"]=challenge(p,tracks,item,ensembles,seen,device)
+                save(path,row)
         print(panel,i+1,item["artist"],track.effective_frames,flush=True)
 
 
