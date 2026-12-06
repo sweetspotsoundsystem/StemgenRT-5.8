@@ -25,6 +25,12 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="bandwise-two-pass-bass-v1":
+        from . import bandwise_drum_blend as bandwise
+        arm=a.arm or "bands"
+        if arm not in bandwise.ARMS:cli.error("Select fixed bands or context-dependent bands")
+        load=lambda:(bandwise.teacher_gain(p,"cuda"),bandwise.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:bandwise.render(peers,w,"cuda",*weights)
     elif p["schema"]=="memory-conditioned-bass-v1":
         from . import memory_bass as memory
         arm=a.arm or "distilled"
