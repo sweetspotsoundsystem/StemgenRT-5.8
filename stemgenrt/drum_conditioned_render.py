@@ -25,6 +25,11 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="partial-drum-input-v1":
+        from . import partial_drum_input as partial
+        if a.arm not in (None,"input"):cli.error("Select the input-conditioned model")
+        load=lambda:partial.load_gain(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256)
+        render=lambda peers,w,gain:partial.render(peers,w,"cuda",gain)
     elif p["schema"]=="drum-conditioned-bass-v1":
         arm=a.arm or "second_pass"
         if arm not in ("second_pass","direct"):cli.error("Select a practical cascade arm")
