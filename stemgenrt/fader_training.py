@@ -154,7 +154,8 @@ def fit(plan,digest,out,systems_,limit,*,replay=False,protocol=None):
     if len(hist)==2:save(out/"step-two.json",second())
     for i,addr in enumerate(plan["schedule"][len(hist):limit],len(hist)+1):
         row=protocol.step(plan,systems_[0],base,models,opts,addr,seen);hist.append(row)
-        if i==1 and any(row["arms"]["supervised"][k]!=row["arms"]["difference"][k] for k in ("supervised","null")):
+        first_arm,second_arm=protocol.RECIPE.arms
+        if i==1 and any(row["arms"][first_arm][k]!=row["arms"][second_arm][k] for k in ("supervised","null")):
             raise ValueError("Matched models did not start at identical output waveforms")
         if i<=2 or i%4==0 or i==limit:
             paired.save_step(saved,models,opts,plan["peers"],initial,digest,protocol.RECIPE.targets[0],protocol.STEPS,hist,recipe=protocol.RECIPE,parameters=protocol.parameters)
