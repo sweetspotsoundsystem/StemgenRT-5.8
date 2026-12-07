@@ -62,6 +62,13 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="residual-vocal-only-v1":
+        from . import residual_vocal as vocal
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "constant"
+        if arm not in (*vocal.ARMS,vocal.CONTROL):cli.error("Select constant, activity or frozen_vocal")
+        load=lambda:(teacher_gain(p,"cuda"),vocal.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
+        render=lambda peers,w,weights:vocal.render(peers,w,"cuda",*weights,arm)
     elif p["schema"]=="mine-residual-other-v1":
         from . import residual_mining as mining
         from .bandwise_drum_blend import teacher_gain

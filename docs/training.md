@@ -796,3 +796,32 @@ The established cascade estimates Drums, Bass and Vocals and obtains Other by su
 The CUDA fit jointly calibrates three bounded gains per arm on 24 artists. It optimizes all four residual-coupled source errors and replays the saved fitting statistics. Run the `fit`, `replay`, `score` and `report` stages of `python -m stemgenrt.residual_mining_training` with the registered plan, SHA-256 and records directory. The conditioned WAV renderer accepts the fitted `raw` and `odd` arms.
 
 `ResidualMiningSession` composes the authenticated established second-pass ONNX graph with the original independent specialist graph. Residual branches share the graph weights and keep separate state. Supply 128 stereo float32 samples per call and the valid count. After the last input, flush three zero hops. Graph alignment is 384 samples. The raw arm performs seven specialist evaluations per hop and the odd arm performs ten.
+
+## Vocal recovery from residual Other
+
+The residual-vocal-only experiment adds one evaluation of the existing Vocals
+specialist on the established model's estimated Other. It adds the resulting
+waveform to Vocals and recomputes Other from the original mixture. Drums and Bass
+retain their original samples. The activity arm scales the correction using
+the previous 16 hops of mixture and vocal power with a single-hop crossfade.
+
+Run `python -m stemgenrt.residual_vocal_training` with stages `fit`, `replay`,
+`score --panel development`, `score --panel transfer` and `report`. Supply
+`--plan`, `--sha256` and `--output` for every stage. Each artist supplies eight
+ordinary passages and two interventions each for isolated and muted Vocals.
+The fit evaluates a 21-point grid on CUDA and maximizes equal-weight ordinary
+Vocal and Other artist-mean improvement. The isolated and muted vocal means
+must each reach −0.05 dB and their 10th percentiles must reach −0.50 dB. Corpus
+means receive equal weight. The percentile interpolates between ordered artist
+values at their cumulative probability midpoints, assigning equal total mass
+to each corpus. A third control retains the frozen vocal gain from the earlier
+three-source residual fit. All fits retain per-artist moments and replayable
+gain curves.
+
+`stemgenrt.drum_conditioned_render` supports the fitted and frozen arms.
+`stemgenrt.residual_vocal.ResidualVocalSession` composes the two-pass graph with
+the existing standalone Vocals ONNX partition. Supply the verified partition
+record, original parent graph metadata and the matching two-pass graph. The
+host uses five specialist evaluations per physical hop and returns all four
+aligned stems after three 128-sample hops at 44.1 kHz. Flush the final partial
+hop with three valid-zero callbacks and reset between unrelated recordings.

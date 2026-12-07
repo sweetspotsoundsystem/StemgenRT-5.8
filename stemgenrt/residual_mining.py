@@ -83,6 +83,9 @@ class ResidualMiningSession:
         self.inputs=[None,None]
         self.pending=None
 
+    def combine(self,base,delta,wave,valid):
+        return base+self.weights.reshape(1,3,1,1)*delta
+
     def step(self,chunk,valid):
         if chunk.shape!=(1,2,128) or chunk.dtype!=np.float32 or not isinstance(valid,(int,np.integer)) or not 0<=valid<=128:
             raise ValueError("Expected a stereo hop and its valid sample count")
@@ -106,7 +109,7 @@ class ResidualMiningSession:
             if self.pending is not None:
                 delayed,base,previous_valid=self.pending
                 delta=estimates[0] if self.arm=="raw" else .5*(estimates[0]-estimates[1])
-                output[:,:3]=base+self.weights.reshape(1,3,1,1)*delta
+                output[:,:3]=self.combine(base,delta,delayed,previous_valid)
                 output[:,:3,...,previous_valid:]=0
                 output[:,3]=delayed-((output[:,0]+output[:,1])+output[:,2])
             next_pending=(wave,separated[:,:3],count)
