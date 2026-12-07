@@ -8,6 +8,7 @@ SCHEMA = "dual-bass-error-bounds-v1"
 RADII_DB = single.RADII_DB
 STRENGTHS = single.STRENGTHS
 BOUNDS_MUTE = True
+ARMS = tuple(RADII_DB)
 
 
 def project(mix, parent, proposal, radius_db):

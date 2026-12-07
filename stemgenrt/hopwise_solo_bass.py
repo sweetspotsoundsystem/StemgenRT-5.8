@@ -9,6 +9,7 @@ SCHEMA = "hopwise-isolated-bass-v1"
 RADII_DB = {"strict":0., "relaxed":.05}
 STRENGTHS = (0., .5, 1., 1.5, 2.)
 BOUNDS_MUTE = False
+ARMS = tuple(RADII_DB)
 
 
 def _hops(wave):
@@ -41,7 +42,7 @@ def project(mix, parent, proposal, radius_db):
     return result.flatten(-2)[...,:mix.shape[-1]]
 
 
-def load_weights(plan, path, digest, plan_sha, device, *, expected_schema=SCHEMA):
+def load_weights(plan, path, digest, plan_sha, device, *, expected_schema=SCHEMA, expected_arms=ARMS):
     if sha(path) != digest:
         raise ValueError("Changed projected Bass checkpoint")
     saved = torch.load(path, map_location="cpu", weights_only=True)
@@ -49,7 +50,7 @@ def load_weights(plan, path, digest, plan_sha, device, *, expected_schema=SCHEMA
             or saved["plan_sha256"] != plan_sha or saved["peers"] != plan["peers"] or saved["teacher"] != plan["teacher"]):
         raise ValueError("Unexpected projected Bass training lineage")
     weights = saved["weights"]
-    if (tuple(weights) != tuple(RADII_DB) or checkpoint.state_sha256(weights) != saved["state_sha256"]
+    if (tuple(weights) != tuple(expected_arms) or checkpoint.state_sha256(weights) != saved["state_sha256"]
             or any(x.shape != () or x.dtype != torch.float64 or float(x) not in STRENGTHS for x in weights.values())):
         raise ValueError("Invalid fitted correction strengths")
     return {k:x.to(device) for k,x in weights.items()}
