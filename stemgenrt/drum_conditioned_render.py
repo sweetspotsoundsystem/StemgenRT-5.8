@@ -62,6 +62,13 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="stereo-symmetry-cascade-v1":
+        from . import stereo_symmetry_cascade as symmetry
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "group"
+        if arm not in symmetry.GROUPS:cli.error("Select swap, polarity or group symmetry")
+        load=lambda:(teacher_gain(p,"cuda"),symmetry.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:symmetry.render(peers,w,"cuda",*weights,arm)
     elif p["schema"]=="task-trained-drum-conditioning-v1":
         from . import task_trained_drums as native
         from .bandwise_drum_blend import teacher_gain
