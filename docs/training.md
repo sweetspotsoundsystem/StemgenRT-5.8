@@ -774,3 +774,11 @@ The polarity-reuse models keep one ordinary Bass estimate, one second Bass estim
 Both ordinary-polarity controls and flipped arms fit the original Bass and residual Other objective on 24 artists. The CUDA fit and replay use the same real passages and closed-form bounded coefficients as the established model. Run `python -m stemgenrt.polarity_reuse_training` with `fit`, `replay`, `score`, `report` or `export`, the registered plan and its SHA-256, and the records directory. Scoring takes the named panel. Export accepts the fitted `--arm` and `--onnx` destination. The public conditioned WAV renderer accepts the same arm and authenticated checkpoint.
 
 Every exported graph performs four specialist calls and aligns physical outputs by 256 samples. It carries both Bass states and flushes the last partial hop. The isolated and muted Bass quality comparisons use recordings held out of this calibration.
+
+### Vocal removal before Bass re-separation
+
+This experiment uses the existing Drums, Bass and Vocals predictions to build the second Bass input. It subtracts Drums and a fitted fraction of estimated Vocals. The two candidates use either the complete vocal waveform or its upper component above a causal 150 Hz low-pass estimate. The second call to the original Bass specialist then refines the full-song output. The published Drums and Vocals remain the first-pass estimates, and Other is the residual of the physical mixture.
+
+The 24-artist CUDA calibration fits an output blend at each of five removal fractions and chooses the smallest normalized error within each candidate. The matched Drums-only and Vocals-only controls use the same passages and objective. The clean-vocal control serves as a diagnostic during scoring. The deployable model requires only the stereo mixture.
+
+Run `python -m stemgenrt.vocal_cleared_training` with `fit`, `replay`, `score`, `report` or `export`, the plan, SHA-256 and output directory. The parent calibration and final selection each have a checkpoint. Pass the authenticated selection checkpoint to the conditioned WAV renderer. Streaming export supports both candidates and the reference-free controls. It carries vocal filter history when the upper-component removal fraction is positive. All practical arms have four specialist calls and a 256-sample graph alignment.

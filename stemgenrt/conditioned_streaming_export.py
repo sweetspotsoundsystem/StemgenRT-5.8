@@ -9,22 +9,28 @@ import torch
 from torch import nn
 
 from . import drum_conditioned_bass as cascade
-from . import fader_null, partial_drum_input, polarity_reused_bass as reused
+from . import fader_null, partial_drum_input, polarity_reused_bass as reused, vocal_cleared_bass as cleared
 from .independent_export import _exporter
 from .peer_readout_training import read, sha
 from .vocal_symmetry_training import systems
 
 
 HOP=128
-MODES=("second_pass","input",*reused.ARMS)
+MODES=("second_pass","input",*reused.ARMS,*cleared.DEPLOYABLE)
 
 
 class ConditionedStreaming(nn.Module):
     """Run a cascade on one host hop. All persistent state belongs to the caller."""
-    def __init__(self,peers,arm,gain):
+    def __init__(self,peers,arm,gain,*,vocal_fraction=0.):
         super().__init__()
         if set(peers)!=set(("drums","bass","vocals")) or arm not in MODES or not 0<=gain<=1:
             raise ValueError("Supply the frozen Drums, Bass and Vocals specialists and a valid calibrated arm")
+        if vocal_fraction not in cleared.LEVELS or (arm not in cleared.DEPLOYABLE and vocal_fraction != 0.):
+            raise ValueError("Unexpected deployed vocal-removal fraction")
+        self.vocal_fraction = float(vocal_fraction)
+        self.filters_vocals = arm == "upper_voice" and vocal_fraction > 0.
+        if self.filters_vocals:
+            self.register_buffer("vocal_low_kernel", cleared.low_kernel("cpu"))
         self.uses_delayed_gate = arm != "input" and arm not in reused.ROUTED
         self.arm=arm
         self.gain=float(gain)
@@ -45,6 +51,7 @@ class ConditionedStreaming(nn.Module):
         extra=(("gate_power",[1,3,16]),("previous_gate",[1,1,1]),("previous_valid",[1,1,HOP]),
                ("pending_sources",[1,4 if arm!="input" else 3,2,HOP]),("pending_valid",[1,1,HOP]),("received_input",[1]))
         if self.uses_delayed_gate:extra+=(("pending_gate",[1,1,HOP]),)
+        if self.filters_vocals:extra+=(("vocal_fir_history",[1,2,cleared.TAPS-1]),)
         names.extend(n for n,_ in extra);shapes.extend(shape for _,shape in extra)
         self.contract=dict(state_names=names,input_names=["audio_chunk","valid_samples",*names],
            output_names=["separated_chunk",*["next_"+k for k in names]],input_shapes=[[1,2,HOP],[1],*shapes],
@@ -85,7 +92,15 @@ class ConditionedStreaming(nn.Module):
         envelope=previous_gate+(gate-previous_gate)*self.fade
         energies=torch.stack((physical,driver,physical-driver),1).square().mean((2,3)).unsqueeze(-1)
         next_power=torch.cat((power[...,1:],energies),-1)
-        if self.arm in reused.ARMS:
+        vocal_state=()
+        if self.arm in cleared.DEPLOYABLE:
+            voice=vocals
+            if self.filters_vocals:
+                voice,history=cleared.upper_chunk(vocals,state[-1],self.vocal_low_kernel)
+                vocal_state=(history,)
+            mode="full_voice" if self.arm=="drums_only" else self.arm
+            conditioned=cleared.reduced(physical,drums,voice,self.vocal_fraction,mode)
+        elif self.arm in reused.ARMS:
             conditioned=reused.conditioned_input(physical,drums,envelope,self.arm)
         else:
             subtraction=drums if self.arm=="second_pass" else self.gain*envelope*drums
@@ -94,10 +109,10 @@ class ConditionedStreaming(nn.Module):
         if self.arm!="input":
             delayed_mix,delayed_drums,delayed_bass,delayed_vocals=pending.unbind(1)
             if self.arm in reused.ARMS:
-                output_gate = state[-1] if self.uses_delayed_gate else None
+                output_gate = state[self.delay_state+6] if self.uses_delayed_gate else None
                 refined=delayed_bass+self.gain*reused.difference(refined,delayed_bass,output_gate,self.arm)
             else:
-                refined=delayed_bass+self.gain*state[-1]*(refined-delayed_bass)
+                refined=delayed_bass+self.gain*state[self.delay_state+6]*(refined-delayed_bass)
             next_pending=torch.stack((physical,drums,bass,vocals),1)
         else:
             delayed_mix,delayed_drums,delayed_vocals=pending.unbind(1)
@@ -106,10 +121,10 @@ class ConditionedStreaming(nn.Module):
         other=delayed_mix-((delayed_drums+refined)+delayed_vocals)
         estimates=torch.stack((delayed_drums,refined,delayed_vocals,other),1)
         extra=(next_power,gate,valid,next_pending,previous_valid,torch.ones_like(started))
-        return (estimates,*next_states,*extra,*((envelope,) if self.uses_delayed_gate else ()))
+        return (estimates,*next_states,*extra,*((envelope,) if self.uses_delayed_gate else ()),*vocal_state)
 
 
-def export_fp32(peers,arm,gain,destination,provenance):
+def export_fp32(peers,arm,gain,destination,provenance,*,vocal_fraction=0.):
     """Publish the checked graph under a new filename and include the exact checkpoint identity."""
     import onnx
     from ._export.helpers import model_state_sha256
@@ -118,7 +133,7 @@ def export_fp32(peers,arm,gain,destination,provenance):
     destination.parent.mkdir(parents=True,exist_ok=True)
     before={k:model_state_sha256(v) for k,v in peers.items()}
     with torch.random.fork_rng(devices=[]),torch.inference_mode(),tempfile.TemporaryDirectory(dir=destination.parent,prefix="conditioned-export-") as tmp:
-        wrapper=ConditionedStreaming(peers,arm,gain)
+        wrapper=ConditionedStreaming(peers,arm,gain,vocal_fraction=vocal_fraction)
         contract=wrapper.contract;path=Path(tmp)/"graph.onnx"
         torch.onnx.export(wrapper,(torch.zeros(1,2,HOP),torch.tensor([float(HOP)]),*wrapper.initial_state()),str(path),
             input_names=contract["input_names"],output_names=contract["output_names"],opset_version=17,do_constant_folding=True,dynamo=False)
@@ -130,6 +145,7 @@ def export_fp32(peers,arm,gain,destination,provenance):
             graph_alignment_samples=2*HOP,hop_samples=HOP,sample_rate=44100,precision="fp32",
             valid_samples="Full hop 128, partial final hop 1 through 127, two zero flush hops with count zero",
             source_order=list(fader_null.SOURCES),native_host_qualified=False)
+        if arm in cleared.DEPLOYABLE:info["vocal_removal_fraction"]=float(vocal_fraction)
         onnx.helper.set_model_props(graph,{"stemgenrt.experimental":json.dumps(info,sort_keys=True)});onnx.save(graph,str(path))
         if before!={k:model_state_sha256(v) for k,v in peers.items()}:raise ValueError("Streaming export changed model weights")
         os.link(path,destination)

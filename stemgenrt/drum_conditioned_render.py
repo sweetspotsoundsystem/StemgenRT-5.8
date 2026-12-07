@@ -62,6 +62,12 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="vocal-cleared-bass-v1":
+        from . import vocal_cleared_bass as cleared
+        arm=a.arm or "full_voice"
+        if arm not in cleared.DEPLOYABLE:cli.error("Select a reference-free vocal-cleared Bass arm")
+        load=lambda:cleared.load_selection(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
+        render=lambda peers,w,weights:cleared.render(peers,w,"cuda",*weights,arm)
     elif p["schema"]=="polarity-reused-bass-v1":
         from . import polarity_reused_bass as reused
         arm=a.arm or "flipped_reuse"
