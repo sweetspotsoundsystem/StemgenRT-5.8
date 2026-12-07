@@ -15,13 +15,14 @@ from .vocal_symmetry_training import systems
 
 
 @torch.inference_mode()
-def measure(peers, mix, truth, start, gain, settings, device):
+def measure(peers, mix, truth, start, gain, settings, device, *, projection=model, controls=None):
     if start % cascade.HOP or start < 0 or start >= mix.shape[-1]:
         raise ValueError("Scored intervals must start at a physical hop")
     bass, drums, vocals, directions = cascade.outputs(peers,mix,device)
     def zeros(*dims):
         return torch.zeros(*dims,dtype=torch.float64,device=device)
-    names = ("parent","teacher",*settings)
+    controls = controls or {}
+    names = ("parent","teacher",*controls,*settings)
     errors = {k:zeros(len(mix),4) for k in names}
     closures = {k:zeros(len(mix)) for k in names}
     excess = {k:zeros(len(mix)) for k in settings}
@@ -40,13 +41,21 @@ def measure(peers, mix, truth, start, gain, settings, device):
                 out = b
             elif k == "teacher":
                 out = b+move
+            elif k in controls:
+                arm,strength = controls[k]
+                out = model.project(m,b,b+strength*move,model.RADII_DB[arm])
             else:
                 arm,strength = settings[k]
                 db = model.RADII_DB[arm]
-                out = model.project(m,b,b+strength*move,db)
+                out = projection.project(m,b,b+strength*move,db)
                 error = model.energy(out.double()-m.double()) - original_power*(10**(db/10))
                 tolerance = (original_power*3e-6).clamp_min(3e-12)
-                excess[k] = torch.maximum(excess[k], (error/tolerance).amax(1))
+                fraction = error/tolerance
+                if projection.BOUNDS_MUTE:
+                    original_energy = model.energy(b)
+                    null_error = model.energy(out)-original_energy*(10**(db/10))
+                    fraction = torch.maximum(fraction,null_error/(original_energy*3e-6).clamp_min(3e-12))
+                excess[k] = torch.maximum(excess[k], fraction.amax(1))
             pred = torch.stack((d,out,v,m-((d+out)+v)),1).double()
             errors[k] += (pred-target).square().sum((2,3))
             closures[k] = torch.maximum(closures[k], (pred.sum(1)-m).abs().amax((1,2)))
@@ -60,7 +69,7 @@ def measure(peers, mix, truth, start, gain, settings, device):
                  maximum_rounding_fraction={k:v[i] for k,v in xs.items()}) for i in range(len(mix))]
 
 
-def fit(plan, digest, directory, children, replay):
+def fit(plan, digest, directory, children, replay, *, projection=model):
     peers = fader_null.peer_models(children)
     device = next(peers.parameters()).device
     if device.type != "cuda":
@@ -87,7 +96,7 @@ def fit(plan, digest, directory, children, replay):
                 offset = point["offset"]
                 guards = j in (0,len(item["passages"])-1)
                 mixes,truth = audio.views(read_audio(track,offset,plan,seen),guards)
-                stats = measure(peers,mixes,truth,plan["warmup_samples"],gain,grid,device)
+                stats = measure(peers,mixes,truth,plan["warmup_samples"],gain,grid,device,projection=projection)
                 for k,v in zip(cascade.KINDS if guards else ("ordinary",),stats,strict=True):
                     rows.append(dict(kind=k,offset=offset,**v))
             save(path,dict(item=item,plan_sha256=digest,device=str(device),rows=rows))
@@ -118,7 +127,7 @@ def fit(plan, digest, directory, children, replay):
         if old["plan_sha256"] != digest or old["state_sha256"] != state or old["files"] != files:
             raise ValueError("Changed recovered correction strength")
     else:
-        checkpoint._atomic_save(path,dict(schema=model.SCHEMA,plan_sha256=digest,device=str(device),
+        checkpoint._atomic_save(path,dict(schema=projection.SCHEMA,plan_sha256=digest,device=str(device),
             peers=plan["peers"],teacher=plan["teacher"],files=files,weights=weights,state_sha256=state))
     end = dict(plan_sha256=digest,device=str(device),global_gain=gain,checkpoint_sha256=sha(path),
                state_sha256=state,weights={k:float(v) for k,v in weights.items()},files=files,
@@ -134,11 +143,12 @@ def fit(plan, digest, directory, children, replay):
     print("CUDA strengths",end["weights"],flush=True)
 
 
-def assess(plan, digest, directory, children, label):
+def assess(plan, digest, directory, children, label, *, projection=model):
     peers = fader_null.peer_models(children)
     device = next(peers.parameters()).device
     end = directory/"endpoint.json"
-    weights = model.load_weights(plan,directory/"projection.pt",read(end)["checkpoint_sha256"],digest,device)
+    controls = projection.controls(plan,device) if projection.BOUNDS_MUTE else {}
+    weights = projection.load_weights(plan,directory/"projection.pt",read(end)["checkpoint_sha256"],digest,device)
     settings = {k:(k,float(v)) for k,v in weights.items()}
     gain = teacher_gain(plan,device)
     tracks = children[0]
@@ -161,25 +171,28 @@ def assess(plan, digest, directory, children, label):
             track = tracks[item["id"]]
             check_track(track,item)
             media = audio.recording(track)
-            song, = measure(peers,media["mixture"][None],{s:media[s][None] for s in fader_null.SOURCES},0,gain,settings,device)
+            song, = measure(peers,media["mixture"][None],{s:media[s][None] for s in fader_null.SOURCES},0,gain,settings,device,projection=projection,controls=controls)
             guards = []
             for offset in (item["offsets"][0],item["offsets"][-1]):
                 allowed(plan)
                 length = plan["warmup_samples"]+plan["scored_samples"]
                 mixes,truth = audio.views({k:v[...,offset:offset+length] for k,v in media.items()},True)
-                isolated,muted = measure(peers,mixes[1:],{s:v[1:] for s,v in truth.items()},plan["warmup_samples"],gain,settings,device)
+                isolated,muted = measure(peers,mixes[1:],{s:v[1:] for s,v in truth.items()},plan["warmup_samples"],gain,settings,device,projection=projection,controls=controls)
                 guards.append(dict(offset=offset,solo=isolated,absent=muted))
             save(path,identity|dict(song=song,guards=guards,media_sha256={k:track.files[k].sha256 for k in media}))
             del media,mixes,truth
         print(label,i+1,item["artist"],flush=True)
 
 
-def report(p, digest, out):
+def report(p, digest, out, *, projection=model):
     end = out/"endpoint.json"
     e = read(end)
     if e["plan_sha256"] != digest or sha(out/"projection.pt") != e["checkpoint_sha256"]:
         raise ValueError("Changed fitted endpoint")
     pairs = [(k,ref) for k in model.RADII_DB for ref in ("teacher","parent")] + [("teacher","parent"),("relaxed","strict")]
+    if projection.BOUNDS_MUTE:
+        pairs.extend((k,"single_"+k) for k in model.RADII_DB)
+        pairs.extend(("single_"+k,"parent") for k in model.RADII_DB)
     tables,intervals,files,coverage = {},{},{},{}
     for label in ("development","transfer"):
         docs = []
@@ -210,15 +223,18 @@ def report(p, digest, out):
         ci = intervals["transfer"][arm]["ci975"]
         criteria[arm] = dict(bass=ge("bass",.10) and ci[0] is not None and ci[0]>0,
             retention=diff["mean"] is not None and diff["mean"]>=-.04,other=ge("other",0),
-            four=ge("four_stems",0),solo=ge("solo",-.055),absent=ge("absent",-.10),
+            four=ge("four_stems",0),solo=ge("solo",-.055),absent=ge("absent",-.055 if projection.BOUNDS_MUTE else -.10),
             development=dev["mean"] is not None and dev["mean"]>=0)
+        if projection.BOUNDS_MUTE:
+            matched = tables["transfer"][arm+"_vs_single_"+arm]["bass"]["mean"]
+            criteria[arm]["matched_projection"] = matched is not None and matched>=-.02
     passed = {k:all(v.values()) for k,v in criteria.items()}
     save(out/"result.json",dict(plan_sha256=digest,endpoint_sha256=sha(end),fit_device=e["device"],files=files,
         coverage=coverage,panels=tables,intervals=intervals,criteria=criteria,qualified_arms=passed,qualifies=any(passed.values())))
     print("Projected Bass",passed,flush=True)
 
 
-def main():
+def main(*, projection=model):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("stage",choices=("fit","replay","score","report"))
     cli.add_argument("--panel",choices=("development","transfer"))
@@ -227,13 +243,13 @@ def main():
     cli.add_argument("--output",type=Path,required=True)
     args = cli.parse_args()
     p = read(args.plan)
-    if (sha(args.plan) != args.sha256 or p["schema"] != model.SCHEMA or (args.stage=="score") != (args.panel is not None)
+    if (sha(args.plan) != args.sha256 or p["schema"] != projection.SCHEMA or (args.stage=="score") != (args.panel is not None)
             or any(sha(f)!=v for f,v in (p["source_bindings"]|p["input_bindings"]).items())):
         raise ValueError("Changed projected Bass training plan, source or inputs")
     allowed(p)
     args.output.mkdir(parents=True,exist_ok=True)
     if args.stage=="report":
-        report(p,args.sha256,args.output)
+        report(p,args.sha256,args.output,projection=projection)
         return
     if os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"] or not torch.cuda.is_available() or torch.cuda.device_count()!=1:
         raise RuntimeError("The registered training GPU is unavailable")
@@ -242,10 +258,10 @@ def main():
         raise ValueError("Changed CUDA runtime")
     children = systems(p,"cuda")
     if args.stage=="score":
-        assess(p,args.sha256,args.output,children,args.panel)
+        assess(p,args.sha256,args.output,children,args.panel,projection=projection)
     else:
         with record_lock(args.output/"fit.lock"):
-            fit(p,args.sha256,args.output,children,args.stage=="replay")
+            fit(p,args.sha256,args.output,children,args.stage=="replay",projection=projection)
 
 
 if __name__=="__main__":

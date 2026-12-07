@@ -25,8 +25,11 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
-    elif p["schema"]=="hopwise-isolated-bass-v1":
-        from . import hopwise_solo_bass as projected
+    elif p["schema"] in ("hopwise-isolated-bass-v1","dual-bass-error-bounds-v1"):
+        if p["schema"]=="dual-bass-error-bounds-v1":
+            from . import dual_bound_bass as projected
+        else:
+            from . import hopwise_solo_bass as projected
         from .bandwise_drum_blend import teacher_gain
         arm=a.arm or "strict"
         if arm not in projected.RADII_DB:cli.error("Select the strict or relaxed projected Bass model")
