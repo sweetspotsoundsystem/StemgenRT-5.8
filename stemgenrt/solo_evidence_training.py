@@ -114,14 +114,14 @@ def fit(p,digest,directory,children,replay):
 
 
 @torch.inference_mode()
-def measure(peers,mix,truth,start,gain,strength,weights,device):
+def measure(peers,mix,truth,start,gain,strength,weights,device,*,arms=model.ARMS):
     if start%cascade.HOP:raise ValueError("Score from a physical hop")
-    names=("parent","teacher","strict",*model.ARMS)
+    names=("parent","teacher","strict",*arms)
     def zeros(*shape):return torch.zeros(*shape,dtype=torch.float64,device=device)
     mass=zeros(len(mix));signal=zeros(len(mix),4)
     errors={k:zeros(len(mix),4) for k in names};closure={k:zeros(len(mix)) for k in names}
-    routing={k:zeros(len(mix),4) for k in model.ARMS}
-    for left,m,d,v,pred,gates,active in model.blocks(peers,mix,device,gain,strength,weights):
+    routing={k:zeros(len(mix),4) for k in arms}
+    for left,m,d,v,pred,gates,active in model.blocks(peers,mix,device,gain,strength,weights,arms=arms):
         first=max(0,start-left);n=m.shape[-1]
         if first>=n:continue
         region=slice(left+first,left+n)
@@ -137,7 +137,7 @@ def measure(peers,mix,truth,start,gain,strength,weights,device):
         is_active=active[:,first//cascade.HOP:]
         length=n-first;pad=(-length)%cascade.HOP
         counts=torch.full((is_active.shape[-1],),cascade.HOP,device=device,dtype=torch.float64);counts[-1]-=pad
-        for arm in model.ARMS:
+        for arm in arms:
             gate=gates[arm][...,first:].double();mean=F.pad(gate,(0,pad)).unflatten(-1,(-1,cascade.HOP)).sum(-1)/counts
             routing[arm]+=torch.stack(((mean*is_active).sum(1),is_active.sum(1),(gate.square()*delta).sum(1),delta.sum(1)),1)
     if any(v.max().item()>2e-6 for v in closure.values()):raise ArithmeticError("Routed output lost mixture closure")
