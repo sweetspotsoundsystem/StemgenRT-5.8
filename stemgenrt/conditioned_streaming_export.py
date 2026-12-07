@@ -124,7 +124,7 @@ class ConditionedStreaming(nn.Module):
         return (estimates,*next_states,*extra,*((envelope,) if self.uses_delayed_gate else ()),*vocal_state)
 
 
-def export_fp32(peers,arm,gain,destination,provenance,*,vocal_fraction=0.):
+def export_fp32(peers,arm,gain,destination,provenance,*,vocal_fraction=0.,attribution=None):
     """Publish the checked graph under a new filename and include the exact checkpoint identity."""
     import onnx
     from ._export.helpers import model_state_sha256
@@ -134,6 +134,10 @@ def export_fp32(peers,arm,gain,destination,provenance,*,vocal_fraction=0.):
     before={k:model_state_sha256(v) for k,v in peers.items()}
     with torch.random.fork_rng(devices=[]),torch.inference_mode(),tempfile.TemporaryDirectory(dir=destination.parent,prefix="conditioned-export-") as tmp:
         wrapper=ConditionedStreaming(peers,arm,gain,vocal_fraction=vocal_fraction)
+        if attribution is not None:
+            from .rejected_bass_attribution import AttributionStreaming
+            name,weights=attribution
+            wrapper=AttributionStreaming(wrapper,weights,name)
         contract=wrapper.contract;path=Path(tmp)/"graph.onnx"
         torch.onnx.export(wrapper,(torch.zeros(1,2,HOP),torch.tensor([float(HOP)]),*wrapper.initial_state()),str(path),
             input_names=contract["input_names"],output_names=contract["output_names"],opset_version=17,do_constant_folding=True,dynamo=False)
@@ -146,6 +150,7 @@ def export_fp32(peers,arm,gain,destination,provenance,*,vocal_fraction=0.):
             valid_samples="Full hop 128, partial final hop 1 through 127, two zero flush hops with count zero",
             source_order=list(fader_null.SOURCES),native_host_qualified=False)
         if arm in cleared.DEPLOYABLE:info["vocal_removal_fraction"]=float(vocal_fraction)
+        if attribution is not None:info["rejected_bass_attribution"]={"arm":name,"coefficients":weights.double().tolist()}
         onnx.helper.set_model_props(graph,{"stemgenrt.experimental":json.dumps(info,sort_keys=True)});onnx.save(graph,str(path))
         if before!={k:model_state_sha256(v) for k,v in peers.items()}:raise ValueError("Streaming export changed model weights")
         os.link(path,destination)
