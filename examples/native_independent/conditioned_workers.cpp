@@ -215,52 +215,64 @@ std::vector<Wave> readWave(const char* path,size_t frames) {
   return chunks;
 }
 
-void parity(Engine& engine,const std::vector<Wave>& chunks,int frames,const char* path) {
-  std::vector<Stems> baseline;Wave silence{};Stems row{};
-  for (int attempt=0;attempt<2;++attempt) {
+void parity(Engine& engine, const std::vector<Wave>& chunks, int frames, const char* path, int blockHops=1) {
+  require(blockHops>0 && blockHops<=4, "Unsupported callback width");
+  std::vector<Stems> baseline;
+  Wave silence{};
+  Stems row{};
+  const int ticks=int(chunks.size())+engine.delay();
+  for (int attempt=0; attempt<2; ++attempt) {
     engine.reset();
-    for (int j=0;j<int(chunks.size())+engine.delay();++j) {
-      engine.tick(j<int(chunks.size()) ? chunks[j] : silence,std::clamp(frames-j*hop,0,hop),row);
-      const int physical=j-engine.delay();
-      for (int i=0;i<256;++i) {
-        const float target=physical<0 ? 0.f : chunks[physical][i];
-        require(row[3][i]==target-((row[0][i]+row[1][i])+row[2][i]),"Incorrect physical mixture residual");
-        if (physical<0) for (const auto& stem:row) require(stem[i]==0.f,"Invalid pre-roll");
-      }
-      if (j>=engine.delay()) {
-        if (!attempt) baseline.push_back(row);
-        else require(row==baseline[physical],"Transport reset changed output");
+    for (int block=0; block<ticks; block+=blockHops) {
+      for (int k=0; k<blockHops; ++k) {
+        const int j=block+k;
+        engine.tick(j<int(chunks.size()) ? chunks[j] : silence,std::clamp(frames-j*hop,0,hop),row);
+        const int physical=j-engine.delay();
+        const bool valid=physical>=0 && physical<int(chunks.size());
+        for (int i=0; i<256; ++i) {
+          const float target=valid ? chunks[physical][i] : 0.f;
+          require(row[3][i]==target-((row[0][i]+row[1][i])+row[2][i]),"Incorrect physical mixture residual");
+          if (physical<0) for (const auto& stem:row) require(stem[i]==0.f,"Invalid pre-roll");
+        }
+        if (valid) {
+          if (!attempt) baseline.push_back(row);
+          else require(row==baseline[physical],"Transport reset changed output");
+        }
       }
     }
   }
+  require(baseline.size()==chunks.size(),"Missing physical output hop");
   std::ofstream out(path,std::ios::binary|std::ios::trunc);
   for (const auto& block:baseline) out.write(reinterpret_cast<const char*>(block.data()),sizeof(block));
   require(out.good(),"Cannot save parity output");
 }
 
-void benchmark(Engine& engine,const std::vector<Wave>& waves,int warm,int length,const char* file) {
-  require(warm>0 && length>0 && size_t(warm+length)<=waves.size(),"Insufficient timing audio");
+void benchmark(Engine& engine,const std::vector<Wave>& waves,int warm,int length,const char* file,int blockHops=1) {
+  require(blockHops>0 && blockHops<=4 && warm>0 && length>0 && warm%blockHops==0 && length%blockHops==0,"Invalid callback geometry");
+  require(size_t(warm+length)<=waves.size(),"Insufficient timing audio");
   Stems output{};engine.reset();
   for (int i=0;i<warm;++i) engine.tick(waves[i],hop,output);
-  std::vector<std::array<int64_t,3>> rows(length);
+  std::vector<std::array<int64_t,3>> rows(length/blockHops);
   const auto origin=Time::now()+std::chrono::milliseconds(3);
-  for (int i=0;i<length;++i) {
-    auto arrival=origin+std::chrono::nanoseconds(int64_t(i)*128000000000LL/44100);
-    std::this_thread::sleep_until(arrival);const auto start=Time::now();
-    engine.tick(waves[warm+i],hop,output);const auto finish=Time::now();
+  for (int i=0;i<length;i+=blockHops) {
+    const auto arrival=origin+std::chrono::nanoseconds(int64_t(i)*128000000000LL/44100);
+    std::this_thread::sleep_until(arrival);
+    const auto start=Time::now();
+    for (int j=0;j<blockHops;++j) engine.tick(waves[warm+i+j],hop,output);
+    const auto finish=Time::now();
     auto ns=[](auto duration) { return std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count(); };
-    rows[i]={ns(start-arrival),ns(finish-start),ns(finish-arrival)};
+    rows[i/blockHops]={ns(start-arrival),ns(finish-start),ns(finish-arrival)};
   }
   std::ofstream out(file);
   out<<"start_late_ns,work_ns,completion_ns\n";
-  for (auto& row:rows) out<<row[0]<<','<<row[1]<<','<<row[2]<<'\n';
+  for (const auto& row:rows) out<<row[0]<<','<<row[1]<<','<<row[2]<<'\n';
   require(out.good(),"Cannot save timing trace");
 }
 } // namespace
 
 int main(int argc,char** argv) {
   try {
-    require(argc==10 || argc==12,"Use parity|timing schedule partitions audio.bin frames gain cpu_ids output expected_ort [warm measured]");
+    require(argc>=10 && argc<=13,"Use parity|timing schedule partitions audio.bin frames gain cpu_ids output expected_ort [warm measured] [hops_per_callback]");
     const auto pinned=cores(argv[7]);pin(pinned[0]);
     require(std::string(OrtGetApiBase()->GetVersionString())==argv[9],"Unexpected ONNX Runtime");
     Ort::Env env(ORT_LOGGING_LEVEL_WARNING,"conditioned-worker-benchmark");Ort::SessionOptions options;
@@ -270,8 +282,8 @@ int main(int argc,char** argv) {
     options.AddConfigEntry("mlas.disable_kleidiai","1");
     const int frames=std::stoi(argv[5]);auto waves=readWave(argv[4],frames);
     Engine model(env,options,argv[3],argv[2],std::stof(argv[6]),pinned);
-    if (std::string(argv[1])=="parity" && argc==10) parity(model,waves,frames,argv[8]);
-    else if (std::string(argv[1])=="timing" && argc==12) benchmark(model,waves,std::stoi(argv[10]),std::stoi(argv[11]),argv[8]);
+    if (std::string(argv[1])=="parity" && (argc==10 || argc==11)) parity(model,waves,frames,argv[8],argc==11 ? std::stoi(argv[10]) : 1);
+    else if (std::string(argv[1])=="timing" && (argc==12 || argc==13)) benchmark(model,waves,std::stoi(argv[10]),std::stoi(argv[11]),argv[8],argc==13 ? std::stoi(argv[12]) : 1);
     else throw std::runtime_error("Invalid benchmark stage");
     return 0;
   } catch (const std::exception& error) { std::cerr<<error.what()<<'\n';return 1; }
