@@ -30,7 +30,13 @@ def project(mix, parent, proposal, radius_db):
     limit = (_hops(parent.double())-center).square().sum((1,3),keepdim=True) * (10**(radius_db/10))
     scale = (limit / power.clamp_min(torch.finfo(torch.float64).tiny)).clamp(max=1).sqrt()
     projected = (center + scale * offset).float()
-    result = torch.where(power > limit, projected, _hops(proposal))
+    rounded = torch.where(power > limit, projected, _hops(proposal))
+    # A double-precision boundary point can round just outside the ball in float32.
+    rounded_power = (rounded.double()-center).square().sum((1,3),keepdim=True)
+    inward = torch.nextafter(rounded, _hops(mix))
+    corrected = torch.where(rounded_power > limit, inward, rounded)
+    corrected_power = (corrected.double()-center).square().sum((1,3),keepdim=True)
+    result = torch.where(corrected_power <= limit, corrected, _hops(parent))
     return result.flatten(-2)[...,:mix.shape[-1]]
 
 

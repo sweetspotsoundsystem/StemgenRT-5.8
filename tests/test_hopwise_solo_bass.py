@@ -33,3 +33,24 @@ def test_feasible_and_zero_radius_predictions_are_preserved():
         assert torch.equal(model.project(mix,mix,base,db),mix)
     with pytest.raises(ValueError):
         model.project(mix[:,:,:0],base[:,:,:0],mix[:,:,:0],0.)
+
+
+@pytest.mark.parametrize("arm", ["strict","relaxed"])
+def test_float32_output_is_feasible_at_high_level_with_a_small_residual(arm):
+    generator = torch.Generator().manual_seed(26)
+    mix = torch.full((2,2,1545), .86)
+    base = mix + .001*torch.randn(mix.shape,generator=generator)
+    proposal = mix + .10*torch.randn(mix.shape,generator=generator)
+    budget = 10**(model.RADII_DB[arm]/10)
+    corrected = model.project(mix,base,proposal,model.RADII_DB[arm])
+    rounded_overshoots = 0
+    for b in range(len(mix)):
+        for start in range(0,mix.shape[-1],128):
+            sl = slice(start,start+128)
+            m,old,raw,out = (x[b,:,sl].double().numpy() for x in (mix,base,proposal,corrected))
+            maximum = np.sum((old-m)**2)*budget
+            ideal = m + (raw-m)*min(1.,np.sqrt(maximum/np.sum((raw-m)**2)))
+            rounded_overshoots += int(np.sum((ideal.astype(np.float32).astype(np.float64)-m)**2)>maximum)
+            assert np.sum((out-m)**2)<=maximum
+            np.testing.assert_allclose(out,ideal,rtol=0,atol=1.2e-7)
+    assert rounded_overshoots>0
