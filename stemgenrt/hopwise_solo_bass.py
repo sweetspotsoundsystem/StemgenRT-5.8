@@ -8,6 +8,7 @@ from .peer_readout_training import sha
 SCHEMA = "hopwise-isolated-bass-v1"
 RADII_DB = {"strict":0., "relaxed":.05}
 STRENGTHS = (0., .5, 1., 1.5, 2.)
+BOUNDS_MUTE = False
 
 
 def _hops(wave):
@@ -40,11 +41,11 @@ def project(mix, parent, proposal, radius_db):
     return result.flatten(-2)[...,:mix.shape[-1]]
 
 
-def load_weights(plan, path, digest, plan_sha, device):
+def load_weights(plan, path, digest, plan_sha, device, *, expected_schema=SCHEMA):
     if sha(path) != digest:
         raise ValueError("Changed projected Bass checkpoint")
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if (saved["schema"] != SCHEMA or plan["schema"] != SCHEMA or saved["device"] != "cuda:0"
+    if (saved["schema"] != expected_schema or plan["schema"] != expected_schema or saved["device"] != "cuda:0"
             or saved["plan_sha256"] != plan_sha or saved["peers"] != plan["peers"] or saved["teacher"] != plan["teacher"]):
         raise ValueError("Unexpected projected Bass training lineage")
     weights = saved["weights"]
@@ -55,7 +56,7 @@ def load_weights(plan, path, digest, plan_sha, device):
 
 
 @torch.inference_mode()
-def render(peers, mix, gain, strength, arm, device):
+def render(peers, mix, gain, strength, arm, device, *, projector=project):
     if arm not in RADII_DB or float(strength) not in STRENGTHS:
         raise ValueError("Unregistered Bass projection")
     bass, drums, vocals, directions = cascade.outputs(peers,mix,device)
@@ -65,5 +66,5 @@ def render(peers, mix, gain, strength, arm, device):
         m = mix[...,region].to(device)
         b = bass[...,region].to(device)
         correction = gain * directions["second_pass"][...,region].to(device)
-        refined[...,region] = project(m,b,b+float(strength)*correction,RADII_DB[arm]).cpu()
+        refined[...,region] = projector(m,b,b+float(strength)*correction,RADII_DB[arm]).cpu()
     return torch.stack((drums,refined,vocals,mix-((drums+refined)+vocals)),1)
