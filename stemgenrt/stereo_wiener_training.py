@@ -84,11 +84,7 @@ def select(docs,arm,device):
     return tensor(model.STRENGTHS)[objective.argmax()].cpu(),dict(curves={k:x.tolist() for k,x in values.items()},objective=objective.tolist(),artists=counts)
 
 
-def fit(p,digest,out,children,replay):
-    peers=fader_null.peer_models(children);device=next(peers.parameters()).device
-    if device.type!="cuda":raise RuntimeError("Registered CUDA GPU required")
-    gain=teacher_gain(p,device)
-    choices={f"{a}_{i}":(a,x) for a in model.ARMS for i,x in enumerate(model.STRENGTHS)}
+def collect_fit(p,digest,out,children,replay,device,evaluate):
     folder=out/"artists";folder.mkdir(exist_ok=True);docs=[];files={};seen=set()
     for i,item in enumerate(p["fit"]):
         allowed(p);track=children[0][item["id"]];check_track(track,item);f=folder/f"{i:03}.json"
@@ -97,12 +93,21 @@ def fit(p,digest,out,children,replay):
             rows=[]
             for crop in item["passages"]:
                 allowed(p);at=crop["offset"];mix,refs=views(read_audio(track,at,p,seen),False)
-                row,=measure(peers,mix,refs,p["warmup_samples"],gain,device,choices)
+                row,=evaluate(mix,refs,p["warmup_samples"])
                 rows.append(dict(offset=at,**row))
             save(f,dict(item=item,plan_sha256=digest,device=str(device),rows=rows))
         doc=read(f)
         if doc["item"]!=item or doc["plan_sha256"]!=digest or doc["device"]!=str(device):raise ValueError("Changed Wiener fitting evidence")
         docs.append(doc);files[f.name]=sha(f);print("Fit",i+1,item["artist"],flush=True)
+    return docs,files
+
+
+def fit(p,digest,out,children,replay):
+    peers=fader_null.peer_models(children);device=next(peers.parameters()).device
+    if device.type!="cuda":raise RuntimeError("Registered CUDA GPU required")
+    gain=teacher_gain(p,device)
+    choices={f"{a}_{i}":(a,x) for a in model.ARMS for i,x in enumerate(model.STRENGTHS)}
+    docs,files=collect_fit(p,digest,out,children,replay,device,lambda m,r,s:measure(peers,m,r,s,gain,device,choices))
     allowed(p);weights={};fits={}
     for a in model.ARMS:weights[a],fits[a]=select(docs,a,device)
     state=checkpoint.state_sha256(weights);path=out/"spatial.pt"
@@ -138,19 +143,17 @@ def artist(doc,arm,ref):
     return stats
 
 
-def report(p,digest,out):
-    ep=out/"endpoint.json";end=read(ep)
-    if end["plan_sha256"]!=digest or sha(out/"spatial.pt")!=end["checkpoint_sha256"]:raise ValueError("Unexpected Wiener endpoint")
-    pairs=[(a,b) for a in model.ARMS for b in ("parent","teacher")]+[("spatial","power"),("teacher","parent")]
+def summarize_results(p,digest,out,arms,pairs):
+    ep=out/"endpoint.json"
     panels,files,coverage,certificates={},{},{},{}
     for label in ("development","transfer"):
-        docs=[];hops=0;upper={a:np.zeros((3,2)) for a in model.ARMS}
+        docs=[];hops=0;upper={a:np.zeros((3,2)) for a in arms}
         for i,item in enumerate(p[label]):
             f=out/label/f"{i:03}.json";row=read(f)
             if row["item"]!=item or row["device"]!="cuda:0" or row["plan_sha256"]!=digest or row["endpoint_sha256"]!=sha(ep):raise ValueError("Changed held Wiener result")
             for measure_ in [row["song"],*(g[k] for g in row["guards"] for k in KINDS[1:])]:
                 hops+=measure_["verified_hops"]
-                for a in model.ARMS:
+                for a in arms:
                     v=np.asarray(measure_["bounds"][a])
                     if v.shape!=(3,2) or not np.all((v>=0)&(v<=model.bounds.FACTOR*(1+1e-14))):raise ArithmeticError("Unverified named-source bound")
                     upper[a]=np.maximum(upper[a],v)
@@ -158,6 +161,14 @@ def report(p,digest,out):
         panels[label]={a+"_vs_"+b:scoring.summarize(docs,a,b,p["seed"],artist_metric=artist) for a,b in pairs}
         coverage[label]=dict(songs=len(docs),frames=sum(v["song"]["frames"] for v in docs))
         certificates[label]=dict(hops_per_arm=hops,worst_energy_ratios={a:v.tolist() for a,v in upper.items()})
+    return panels,files,coverage,certificates
+
+
+def report(p,digest,out):
+    ep=out/"endpoint.json";end=read(ep)
+    if end["plan_sha256"]!=digest or sha(out/"spatial.pt")!=end["checkpoint_sha256"]:raise ValueError("Unexpected Wiener endpoint")
+    pairs=[(a,b) for a in model.ARMS for b in ("parent","teacher")]+[("spatial","power"),("teacher","parent")]
+    panels,files,coverage,certificates=summarize_results(p,digest,out,model.ARMS,pairs)
     criteria={}
     for a in model.ARMS:
         q=panels["transfer"][a+"_vs_teacher"];dev=panels["development"][a+"_vs_teacher"]["four_stems"]["mean"]

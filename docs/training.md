@@ -897,3 +897,24 @@ training corpora. The held assessment includes paired full songs and six
 source-specific solo and mute interventions. The public WAV renderer accepts
 `power` and `spatial`. `StereoWienerSession` composes the authenticated two-pass
 ONNX graph with the causal host filter at 256 samples of graph alignment.
+
+## Invertible stereo bases
+
+The mid/side model also separates orthonormal mid and side channels and maps
+the estimates back to physical left and right. The rotation-pair model uses
+two additional presentations rotated by +22.5 and −22.5 degrees and averages
+their inverse-mapped estimates. Every presentation has its own complete
+separator state. The canonical estimate anchors each source's admissible
+0.05 dB solo and mute error bounds. A separate blend for Drums, Bass and
+Vocals interpolates to the projected ensemble, and a final float32 projection
+preserves those bounds. Other remains the exact physical mixture residual.
+
+`python -m stemgenrt.rotated_basis_training` supports `fit`, `replay`,
+`score --panel development`, `score --panel transfer` and `report`, with
+`--plan`, `--sha256` and `--output` per stage. The CUDA fit compares 125
+three-source gain tuples using artist-level error moments. It retains cross
+terms between all three corrections when computing the corresponding Other
+error. The held assessment renders the actual waveforms and includes the
+previously fitted polarity pair for comparison. The public renderer accepts
+`mid_side` or `rotation_pair`. `RotatedBasisSession` uses two or three copies
+of the existing graph state at unchanged 256-sample graph alignment.
