@@ -62,6 +62,16 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="residual-vocal-expert-v1":
+        from . import residual_vocal_expert as expert
+        from . import residual_vocal as vocal
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "reference"
+        if arm not in expert.RECIPE.arms:cli.error("Select reference or fader_difference")
+        load=lambda:(teacher_gain(p,"cuda"),vocal.frozen_gain(p,"cuda").item())
+        def render(peers,w,weights):
+            donor=expert.load_donor(p,a.plan_sha256,peers,a.checkpoint,a.checkpoint_sha256,arm)
+            return expert.render(peers,donor,w,"cuda",*weights)
     elif p["schema"]=="residual-vocal-only-v1":
         from . import residual_vocal as vocal
         from .bandwise_drum_blend import teacher_gain
