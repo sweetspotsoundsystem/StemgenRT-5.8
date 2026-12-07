@@ -47,10 +47,10 @@ def score(features,weights,arm):
     raise ValueError("Unknown solo detector")
 
 
-def routing(features,weights,previous=None):
+def routing(features,weights,previous=None,*,arms=ARMS):
     """Interpolate each calibrated routing decision over the current physical hop."""
     gate={}
-    for arm in ARMS:
+    for arm in arms:
         lo,hi=weights[arm+"_thresholds"].unbind()
         t=((score(features,weights,arm)-lo)/(hi-lo).clamp_min(1e-8)).clamp(0,1)
         gate[arm]=(t.square()*(3-2*t)).float()
@@ -86,19 +86,19 @@ def load_weights(p,path,digest,plan_sha,device):
 
 
 @torch.inference_mode()
-def blocks(peers,mix,device,gain,strength,weights):
+def blocks(peers,mix,device,gain,strength,weights,*,arms=ARMS):
     bass,drums,vocals,directions=cascade.outputs(peers,mix,device)
     state=last=None
     for left in range(0,mix.shape[-1],cascade.BLOCK):
         sl=slice(left,left+cascade.BLOCK)
         m,b,d,v,delta=[x[...,sl].to(device) for x in (mix,bass,drums,vocals,directions["second_pass"])]
         features,active,state=evidence(m,b,d,v,state)
-        gate,last=routing(features,weights,last)
+        gate,last=routing(features,weights,last,arms=arms)
         gate={k:w[...,:m.shape[-1]] for k,w in gate.items()}
         move=gain*delta;teacher=b+move
         strict=single.project(m,b,b+strength*move,0.)
         predictions={"parent":b,"teacher":teacher,"strict":strict}
-        for arm in ARMS:predictions[arm]=teacher+gate[arm][:,None]*(strict-teacher)
+        for arm in arms:predictions[arm]=teacher+gate[arm][:,None]*(strict-teacher)
         yield left,m,d,v,predictions,gate,active
 
 
