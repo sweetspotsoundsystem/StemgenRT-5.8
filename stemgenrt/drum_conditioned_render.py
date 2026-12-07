@@ -25,6 +25,13 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="bass-protected-drum-subtraction-v1":
+        from . import bass_protected_drums as protection
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "downstream"
+        if arm not in protection.ARMS:cli.error("Select donor or downstream protection")
+        load=lambda:(teacher_gain(p,"cuda"),protection.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:protection.render(peers,w,"cuda",*weights)
     elif p["schema"]=="instrument-conditioned-vocals-v1":
         from . import instrument_conditioned_vocals as instruments
         from .bandwise_drum_blend import teacher_gain
