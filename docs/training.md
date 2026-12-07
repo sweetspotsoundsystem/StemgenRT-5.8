@@ -852,3 +852,24 @@ original cascade and the chosen trained second vocal model. The corresponding
 `ResidualExpertSession` composes both graphs with 384 samples of physical
 alignment. It accepts 128-sample stereo hops, masks the final partial hop and
 flushes with three zero-valid callbacks. No model weights or audio are bundled.
+
+## Bounded residual vocal recovery
+
+After the additional Vocals specialist runs on residual Other, both models
+compare the proposed vocal waveform with the original Vocals on every
+128-sample stereo hop. They bound vocal-output energy relative to the original
+and squared distance to the physical mixture relative to the original. Both
+bounds allow 0.05 dB. The ray model takes the longest admissible step along the
+correction. The nearest-waveform model projects onto the intersection of the
+two balls. Each method checks the rounded float32 samples and handles a
+partial last hop using only its physical samples.
+
+Use `python -m stemgenrt.bounded_residual_vocal_training` with stages `fit`,
+`replay`, `score --panel development`, `score --panel transfer` and `report`.
+Every stage takes `--plan`, `--sha256` and `--output`. The fit renders five
+strengths per geometry on CUDA and chooses their equal-weight Vocal and Other
+artist-mean improvement across two recording corpora. Scores retain the maximum
+per-hop energy ratios, the original branch errors and a frozen unbounded control.
+The WAV renderer accepts `along_correction` and `nearest_waveform`.
+`BoundedVocalSession` composes the existing two-pass model and the standalone
+vocal partition with the same host projections at 384 samples of alignment.

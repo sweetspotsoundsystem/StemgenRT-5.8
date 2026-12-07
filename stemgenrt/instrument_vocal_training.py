@@ -32,11 +32,12 @@ def measure(peers,mix,truth,start,bass_gain,device,weights=None):
 
 
 @torch.inference_mode()
-def score_signals(outputs,mix,truth,start,device,weights=None):
+def score_signals(outputs,mix,truth,start,device,weights=None,*,vocal_outputs=None):
     drums,original,bass,voice,moves=outputs
     zero=lambda *shape:torch.zeros(*shape,device=device,dtype=torch.float64)
     signal=zero(len(mix),4);mass=zero(len(mix))
-    errors={k:zero(len(mix),4) for k in ("parent","teacher",*(weights or {}))}
+    roles=tuple(vocal_outputs) if vocal_outputs is not None else tuple(weights or {})
+    errors={k:zero(len(mix),4) for k in ("parent","teacher",*roles)}
     closures=dict.fromkeys(errors,0.)
     moments={k:zero(len(mix),3) for k in moves}
     for left in range(start,mix.shape[-1],cascade.BLOCK):
@@ -46,7 +47,10 @@ def score_signals(outputs,mix,truth,start,device,weights=None):
         signal+=refs.square().sum((2,3));mass+=m.double().square().sum((1,2))
         for arm in errors:
             chosen=b0 if arm=="parent" else b
-            vout=v+weights[arm].float()*moves[arm][...,sl].to(device) if weights is not None and arm in weights else v
+            if vocal_outputs is not None and arm in vocal_outputs:
+                vout=vocal_outputs[arm][...,sl].to(device)
+            else:
+                vout=v+weights[arm].float()*moves[arm][...,sl].to(device) if weights is not None and arm in weights else v
             out=torch.stack((d,chosen,vout,m-((d+chosen)+vout)),1).double()
             err=out-refs;errors[arm]+=err.square().sum((2,3))
             closures[arm]=max(closures[arm],float((out.sum(1)-m).abs().max()))
