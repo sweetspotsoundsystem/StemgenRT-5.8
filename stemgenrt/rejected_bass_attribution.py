@@ -65,9 +65,9 @@ def allocate(mix,drums,bass,vocals,basis,weights):
     return torch.stack((drums,bass,vocals,mix-((drums+bass)+vocals)),1)
 
 
-def solve(gram,rhs,dimensions):
+def solve(gram,rhs,dimensions,*,lower=-1.):
     if (gram.device.type!="cuda" or rhs.device!=gram.device or gram.dtype!=torch.float64
-            or rhs.dtype!=torch.float64 or gram.shape!=(3,3) or rhs.shape!=(3,) or dimensions not in (1,3)):
+            or rhs.dtype!=torch.float64 or gram.shape!=(3,3) or rhs.shape!=(3,) or dimensions not in (1,3) or lower not in (-1.,0.)):
         raise ValueError("Fit attribution on CUDA with a registered float64 quadratic")
     if not torch.isfinite(gram).all() or not torch.isfinite(rhs).all():
         raise ArithmeticError("Nonfinite attribution moments")
@@ -79,14 +79,14 @@ def solve(gram,rhs,dimensions):
     cost=h.new_zeros(())
     for flags in itertools.product((0,-1,1),repeat=dimensions):
         free=[i for i,t in enumerate(flags) if t==0]
-        candidate=g.new_tensor(flags)
+        candidate=g.new_tensor([lower if flag<0 else flag for flag in flags])
         if free:
             fi=torch.tensor(free,device=g.device)
             scale=(g-h@candidate).index_select(0,fi)
             candidate[fi]=torch.linalg.solve(h.index_select(0,fi).index_select(1,fi),scale)
-        if (candidate.abs()>1+1e-10).any():
+        if ((candidate<lower-1e-10)|(candidate>1+1e-10)).any():
             continue
-        candidate=candidate.clamp(-1,1)
+        candidate=candidate.clamp(lower,1)
         score=candidate@h@candidate-2*(g@candidate)
         if score<cost:
             best,cost=candidate,score
