@@ -89,12 +89,7 @@ def fit_grid(docs, arm, device):
                                     curves={k: v.tolist() for k, v in curves.items()}, artists=counts)
 
 
-def fit(p, digest, out, children, replay):
-    peers = fader_null.peer_models(children)
-    device = next(peers.parameters()).device
-    if device.type != "cuda":
-        raise RuntimeError("Registered CUDA device required")
-    gain = teacher_gain(p, device)
+def collect_fit(p, digest, out, children, replay, device, evaluate):
     folder = out / "artists"
     folder.mkdir(exist_ok=True)
     docs, files, seen = [], {}, set()
@@ -113,8 +108,7 @@ def fit(p, digest, out, children, replay):
                 guards = j in (0, len(item["passages"]) - 1)
                 mix, refs = scoring.views(read_audio(track, offset, p, seen), guards)
                 kinds = KINDS[:3] if guards else KINDS[:1]
-                values = measure(peers, mix[:len(kinds)], {k: v[:len(kinds)] for k, v in refs.items()},
-                                 p["warmup_samples"], device, gain)
+                values = evaluate(mix[:len(kinds)], {k: v[:len(kinds)] for k, v in refs.items()}, p["warmup_samples"])
                 rows.extend(dict(kind=k, offset=offset, **v) for k, v in zip(kinds, values, strict=True))
             save(f, dict(item=item, plan_sha256=digest, device=str(device), rows=rows))
         doc = read(f)
@@ -123,6 +117,17 @@ def fit(p, digest, out, children, replay):
         docs.append(doc)
         files[f.name] = sha(f)
         print("Fit artist", i + 1, item["artist"], flush=True)
+    return docs, files
+
+
+def fit(p, digest, out, children, replay):
+    peers = fader_null.peer_models(children)
+    device = next(peers.parameters()).device
+    if device.type != "cuda":
+        raise RuntimeError("Registered CUDA device required")
+    gain = teacher_gain(p, device)
+    docs, files = collect_fit(p, digest, out, children, replay, device,
+                              lambda m, r, s: measure(peers, m, r, s, device, gain))
     allowed(p)
     weights, diagnostics = {}, {}
     for a in model.ARMS:
