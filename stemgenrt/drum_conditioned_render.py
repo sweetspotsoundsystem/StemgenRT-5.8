@@ -25,6 +25,14 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="native-mask-distillation-v1":
+        from . import native_mask_distillation as native
+        arm=a.arm or "distilled"
+        if arm not in native.RECIPE.arms:cli.error("Select supervised or distilled native mask heads")
+        load=lambda:None
+        def render(peers,w,unused):
+            model=native.load_deployed(p,a.plan_sha256,peers,a.checkpoint,a.checkpoint_sha256,arm)
+            return native.render(model,w,"cuda")
     elif p["schema"]=="reciprocal-drums-bass-v1":
         from . import reciprocal_stems as reciprocal
         from .bandwise_drum_blend import teacher_gain

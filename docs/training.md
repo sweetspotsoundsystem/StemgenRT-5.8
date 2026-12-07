@@ -688,3 +688,9 @@ Run `python -m stemgenrt.reciprocal_training` with a stage of `fit`, `replay`, `
 ## Stereo and mono confirmation of reciprocal separation
 
 Use `python -m stemgenrt.reciprocal_confirmation` with `score` or `report`, the registered plan and digest, and the output directory. Each complete source recording is evaluated in stereo and after the same left/right fold-down has been applied to the mixture and all references. A sealed result for the original two-pass Bass model provides the stereo comparison. Each eligible Drum candidate also runs with independently fitted weights. All four isolated and muted controls use the same recording offsets in both channel conditions. The resulting differences are paired by artist and stratified by corpus.
+
+## Distillation into the native Bass mask heads
+
+This comparison changes only the Bass specialist's existing complex mask projections. A student learns the waveform change produced by the frozen two-pass Bass model. The matched control learns on the same source references and is anchored to the original one-pass estimate. The ordinary, isolated and muted examples come from 32 training artists. Both networks keep the existing recurrent state geometry and need one specialist pass per stem.
+
+Use `python -m stemgenrt.native_mask_distillation` with `fit`, `replay`, `score` or `report`, the plan path and SHA-256, and an output directory. The two CUDA Adam fits use the same registered 256 passages and persist their parameters, optimizer moments, RNG and input cursor. Replay checks the second update against the saved state. The score stage uses `--panel development` or `--panel transfer` and verifies each archived comparison against the same reference audio and original waveform errors. The export stage accepts `--arm supervised` or `--arm distilled` and `--onnx` with a new destination. The public four-stem WAV renderer also accepts the trained checkpoint.
