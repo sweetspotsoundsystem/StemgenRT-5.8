@@ -93,11 +93,11 @@ def step(p, tracks, base, students, optimizers, address, seen):
                 base_waveforms_sha256=parent_sha, arms=reports)
 
 
-def deploy(peers, path, digest, arm):
-    if arm not in RECIPE.arms or sha(path) != digest:
+def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert"):
+    if arm not in recipe.arms or sha(path) != digest:
         raise ValueError("Changed trained vocal expert checkpoint or arm")
     payload = paired.validated_payload(torch.load(path, map_location="cpu", weights_only=True),
-                                       recipe=RECIPE, learning_rate=LR)
+                                       recipe=recipe, learning_rate=LR)
     hashes = {k: checkpoint.state_sha256(m.state_dict()) for k, m in peers.items()}
     if (payload["step"] != STEPS or payload["steps"] != STEPS or len(payload["rng"]["cuda"]) != 1
             or any(x["training_device"] != "cuda:0" for x in payload["history"])
@@ -107,19 +107,19 @@ def deploy(peers, path, digest, arm):
     paired.apply_heads(adapted, payload["arms"][arm]["parameters"], parameters=parameters)
     vocal = adapted["vocals"]
     previous = vocal.provenance["training_updates"]
-    vocal.provenance.update(parent_training_updates=previous, training_updates=previous+STEPS,
-        residual_vocal_expert=dict(arm=arm, checkpoint_sha256=digest, plan_sha256=payload["plan_sha256"],
-                                   parents=hashes, steps=STEPS))
+    vocal.provenance.update(parent_training_updates=previous, training_updates=previous+STEPS)
+    vocal.provenance[origin_key] = dict(arm=arm, checkpoint_sha256=digest, plan_sha256=payload["plan_sha256"],
+                                        parents=hashes, steps=STEPS)
     return adapted
 
 
-def load_donor(p, plan_sha, peers, path, digest, arm):
-    if p["schema"] != RECIPE.schema or sha(path) != digest:
+def load_donor(p, plan_sha, peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert"):
+    if p["schema"] != recipe.schema or sha(path) != digest:
         raise ValueError("Changed vocal expert deployment plan or checkpoint")
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if payload["plan_sha256"] != plan_sha or payload["parents"] != p["peers"] or [v["address"] for v in payload["history"]] != p["schedule"]:
         raise ValueError("Vocal expert checkpoint differs from its registered training")
-    return deploy(peers, path, digest, arm)["vocals"]
+    return deploy(peers, path, digest, arm, recipe=recipe, origin_key=origin_key)["vocals"]
 
 
 @torch.inference_mode()
@@ -138,11 +138,14 @@ def render(peers, donor, mix, device, bass_gain, correction_gain):
 
 class ResidualExpertSession(residual_mining.ResidualMiningSession):
     """Use the original two-pass cascade with a separately trained four-state vocal graph."""
+    origin_key = "residual_vocal_expert"
+    arms = RECIPE.arms
+
     def __init__(self, base, base_info, expert, expert_info, plan_sha, checkpoint_sha, arm, weight):
-        origin = expert_info.get("provenance", {}).get("residual_vocal_expert", {})
+        origin = expert_info.get("provenance", {}).get(self.origin_key, {})
         architecture = expert_info.get("architecture", {})
         interface = expert_info["interface"]
-        if (arm not in RECIPE.arms or origin.get("arm") != arm or origin.get("plan_sha256") != plan_sha
+        if (arm not in self.arms or origin.get("arm") != arm or origin.get("plan_sha256") != plan_sha
                 or origin.get("checkpoint_sha256") != checkpoint_sha or origin.get("steps") != STEPS
                 or origin.get("parents") != base_info.get("child_weight_sha256")
                 or architecture.get("source_order") != ["vocals"] or architecture.get("graph_alignment_samples") != 128
