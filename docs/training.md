@@ -926,3 +926,11 @@ The rhythm exchange head learns a stereo waveform to subtract from Drums and add
 Run `python -m stemgenrt.rhythm_exchange_training` with the stages `fit`, `replay`, `score --panel development`, `score --panel transfer` and `report`. Every stage uses the registered `--plan`, `--sha256` and `--output`. Fitting trains each head with 1,536 CUDA Adam updates on artist-disjoint stereo excerpts. The sampler, interventions, relative waveform objective, first-update checkpoint and exact second-update recovery ship in the training package.
 
 For a real stereo file, `stemgenrt.drum_conditioned_render` accepts the fitted checkpoint, its digest and either `--arm band` or `--arm context`. The streaming equivalent is `RhythmExchangeSession` with the authenticated established ONNX graph and the corresponding head from `load_head`. Flush two hops at the end of a stream.
+
+## Training the shared Bass recurrent model in the two-pass graph
+
+Both experimental models keep one Bass specialist shared between the original mixture and the recording after subtracting the estimated Drums. The direct objective trains its first-pass output. The deployed objective differentiates the loss through both Bass calls and the causal activity-weighted blend. Both update the last local GRU, last global GRU and the complex mask decoder. The recording selection, polarity-reversed audio and isolated or muted Bass interventions are identical across the two fits.
+
+`python -m stemgenrt.shared_bass_training` supports `fit`, `replay`, `score --panel development`, `score --panel transfer` and `report`, each with `--plan`, `--sha256` and `--output`. Each fit performs 2,048 CUDA Adam updates. The checkpoint carries both models, optimizer states, crop addresses and the source checksums. The recovery stage reproduces the second actual optimizer update.
+
+Render with `stemgenrt.drum_conditioned_render` and either `--arm direct_objective` or `--arm deployed_objective`. To build a complete four-call ONNX graph and its interface metadata, run the training module's `export` stage with the same plan, output directory, arm and a new `--onnx` path. Each graph keeps the established 128-sample hop, 256-sample alignment and physical residual Other.
