@@ -25,6 +25,13 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="reciprocal-drums-bass-v1":
+        from . import reciprocal_stems as reciprocal
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "drums_only"
+        if arm not in reciprocal.ARMS:cli.error("Select drums_only or reciprocal")
+        load=lambda:(teacher_gain(p,"cuda"),reciprocal.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:reciprocal.render(peers,w,"cuda",*weights)
     elif p["schema"]=="bandwise-two-pass-bass-v1":
         from . import bandwise_drum_blend as bandwise
         arm=a.arm or "bands"
