@@ -934,3 +934,11 @@ Both experimental models keep one Bass specialist shared between the original mi
 `python -m stemgenrt.shared_bass_training` supports `fit`, `replay`, `score --panel development`, `score --panel transfer` and `report`, each with `--plan`, `--sha256` and `--output`. Each fit performs 2,048 CUDA Adam updates. The checkpoint carries both models, optimizer states, crop addresses and the source checksums. The recovery stage reproduces the second actual optimizer update.
 
 Render with `stemgenrt.drum_conditioned_render` and either `--arm direct_objective` or `--arm deployed_objective`. To build a complete four-call ONNX graph and its interface metadata, run the training module's `export` stage with the same plan, output directory, arm and a new `--onnx` path. Each graph keeps the established 128-sample hop, 256-sample alignment and physical residual Other.
+
+## Recombining recurrent and mask updates
+
+The native Bass calibration starts from the shared two-pass specialist and the final checkpoint trained through the deployed blend. It scales the learned changes to the last local/global GRUs and to the complex mask heads. The tied model uses one scale for both sets of tensors. The separate model can choose each independently. Both preserve the original parameter count, four specialist calls, streaming states and 256-sample graph alignment.
+
+`python -m stemgenrt.bass_interpolation_training` accepts stages `fit`, `replay`, `score --panel development`, `score --panel transfer` and `report`. Supply `--plan`, `--sha256` and `--output`. Calibration runs the real native separator for every candidate on CUDA. Its 96 passages lie in disjoint time intervals outside the upstream optimizer excerpts. The CUDA replay checks an actual passage, the complete fit surface, selected scales and native weight tensors.
+
+Use `stemgenrt.drum_conditioned_render` with the plan, verified checkpoint and `--arm tied` or `--arm separate`. The training module's `export` stage writes a complete streaming graph and interface metadata using `--arm` and `--onnx`.

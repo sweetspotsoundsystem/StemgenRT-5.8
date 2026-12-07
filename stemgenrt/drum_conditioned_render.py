@@ -62,6 +62,15 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="bass-recurrent-mask-interpolation-v1":
+        from . import bass_recurrent_mask_interpolation as blended
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "separate"
+        if arm not in blended.ARMS:cli.error("Select tied or separate native Bass scaling")
+        load=lambda:{"second_pass":teacher_gain(p,"cuda")}
+        def render(peers,w,gain):
+            net=blended.load_deployed(p,a.plan_sha256,peers,a.checkpoint,a.checkpoint_sha256,arm)
+            return method.render(net,w,"cuda",gain)
     elif p["schema"]=="shared-bass-cascade-training-v1":
         from . import shared_bass_training as native
         from .bandwise_drum_blend import teacher_gain
