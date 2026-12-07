@@ -25,6 +25,13 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="causal-bass-error-budget-v1":
+        from . import causal_bass_budget as budget
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "short"
+        if arm not in budget.ARMS:cli.error("Select short or half_second Bass error budgets")
+        load=lambda:(teacher_gain(p,"cuda"),budget.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:budget.render(peers,w,*weights,arm,"cuda")
     elif p["schema"]=="solo-evidence-routing-v1":
         from . import solo_evidence as router
         arm=a.arm or "discriminant"

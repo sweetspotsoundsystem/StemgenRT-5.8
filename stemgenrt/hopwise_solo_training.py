@@ -69,16 +69,16 @@ def measure(peers, mix, truth, start, gain, settings, device, *, projection=mode
                  maximum_rounding_fraction={k:v[i] for k,v in xs.items()}) for i in range(len(mix))]
 
 
-def fit(plan, digest, directory, children, replay, *, projection=model):
+def fit(plan, digest, directory, children, replay, *, projection=model, measurement=measure):
     peers = fader_null.peer_models(children)
     device = next(peers.parameters()).device
     if device.type != "cuda":
         raise RuntimeError("Both correction strengths must be fitted on CUDA")
     gain = teacher_gain(plan,device)
-    grid = {f"{arm}_{i}":(arm,x) for arm in model.RADII_DB for i,x in enumerate(model.STRENGTHS)}
+    grid = {f"{arm}_{i}":(arm,x) for arm in projection.ARMS for i,x in enumerate(model.STRENGTHS)}
     def tensor(v):
         return torch.as_tensor(v,dtype=torch.float64,device=device)
-    curve = {arm:tensor([0.]*len(model.STRENGTHS)) for arm in model.RADII_DB}
+    curve = {arm:tensor([0.]*len(model.STRENGTHS)) for arm in projection.ARMS}
     folder = directory/"artists"
     folder.mkdir(exist_ok=True)
     files,seen = {},set()
@@ -96,7 +96,7 @@ def fit(plan, digest, directory, children, replay, *, projection=model):
                 offset = point["offset"]
                 guards = j in (0,len(item["passages"])-1)
                 mixes,truth = audio.views(read_audio(track,offset,plan,seen),guards)
-                stats = measure(peers,mixes,truth,plan["warmup_samples"],gain,grid,device,projection=projection)
+                stats = measurement(peers,mixes,truth,plan["warmup_samples"],gain,grid,device,projection=projection)
                 for k,v in zip(cascade.KINDS if guards else ("ordinary",),stats,strict=True):
                     rows.append(dict(kind=k,offset=offset,**v))
             save(path,dict(item=item,plan_sha256=digest,device=str(device),rows=rows))
@@ -143,11 +143,11 @@ def fit(plan, digest, directory, children, replay, *, projection=model):
     print("CUDA strengths",end["weights"],flush=True)
 
 
-def assess(plan, digest, directory, children, label, *, projection=model):
+def assess(plan, digest, directory, children, label, *, projection=model, measurement=measure):
     peers = fader_null.peer_models(children)
     device = next(peers.parameters()).device
     end = directory/"endpoint.json"
-    controls = projection.controls(plan,device) if projection.BOUNDS_MUTE else {}
+    controls = projection.controls(plan,device) if hasattr(projection,"controls") else {}
     weights = projection.load_weights(plan,directory/"projection.pt",read(end)["checkpoint_sha256"],digest,device)
     settings = {k:(k,float(v)) for k,v in weights.items()}
     gain = teacher_gain(plan,device)
@@ -171,13 +171,13 @@ def assess(plan, digest, directory, children, label, *, projection=model):
             track = tracks[item["id"]]
             check_track(track,item)
             media = audio.recording(track)
-            song, = measure(peers,media["mixture"][None],{s:media[s][None] for s in fader_null.SOURCES},0,gain,settings,device,projection=projection,controls=controls)
+            song, = measurement(peers,media["mixture"][None],{s:media[s][None] for s in fader_null.SOURCES},0,gain,settings,device,projection=projection,controls=controls)
             guards = []
             for offset in (item["offsets"][0],item["offsets"][-1]):
                 allowed(plan)
                 length = plan["warmup_samples"]+plan["scored_samples"]
                 mixes,truth = audio.views({k:v[...,offset:offset+length] for k,v in media.items()},True)
-                isolated,muted = measure(peers,mixes[1:],{s:v[1:] for s,v in truth.items()},plan["warmup_samples"],gain,settings,device,projection=projection,controls=controls)
+                isolated,muted = measurement(peers,mixes[1:],{s:v[1:] for s,v in truth.items()},plan["warmup_samples"],gain,settings,device,projection=projection,controls=controls)
                 guards.append(dict(offset=offset,solo=isolated,absent=muted))
             save(path,identity|dict(song=song,guards=guards,media_sha256={k:track.files[k].sha256 for k in media}))
             del media,mixes,truth
