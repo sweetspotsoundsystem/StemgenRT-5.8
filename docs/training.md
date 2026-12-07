@@ -918,3 +918,11 @@ error. The held assessment renders the actual waveforms and includes the
 previously fitted polarity pair for comparison. The public renderer accepts
 `mid_side` or `rotation_pair`. `RotatedBasisSession` uses two or three copies
 of the existing graph state at unchanged 256-sample graph alignment.
+
+## Causal Drums and Bass exchange
+
+The rhythm exchange head learns a stereo waveform to subtract from Drums and add to Bass. Its band-only control fits two signed gains per frequency band. The contextual head also observes the energy ratio, transients, octave support and real coherence of the two estimated sources. It uses 2,048 trailing physical samples and the previous eight power observations per bin. Both heads emit at the established 128-sample hop with the original 256-sample alignment. A common scale limits each source’s energy and squared distance to the mixture on every hop. Vocals pass through, and Other carries the physical residual.
+
+Run `python -m stemgenrt.rhythm_exchange_training` with the stages `fit`, `replay`, `score --panel development`, `score --panel transfer` and `report`. Every stage uses the registered `--plan`, `--sha256` and `--output`. Fitting trains each head with 1,536 CUDA Adam updates on artist-disjoint stereo excerpts. The sampler, interventions, relative waveform objective, first-update checkpoint and exact second-update recovery ship in the training package.
+
+For a real stereo file, `stemgenrt.drum_conditioned_render` accepts the fitted checkpoint, its digest and either `--arm band` or `--arm context`. The streaming equivalent is `RhythmExchangeSession` with the authenticated established ONNX graph and the corresponding head from `load_head`. Flush two hops at the end of a stream.
