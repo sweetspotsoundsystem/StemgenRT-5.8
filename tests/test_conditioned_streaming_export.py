@@ -2,13 +2,13 @@ import numpy as np
 import pytest
 import torch
 
-from stemgenrt import drum_conditioned_bass as cascade,partial_drum_input as partial,polarity_reused_bass as reused,vocal_cleared_bass as cleared
+from stemgenrt import drum_conditioned_bass as cascade,partial_drum_input as partial,polarity_reused_bass as reused,vocal_cleared_bass as cleared,rejected_bass_attribution as attribution
 from stemgenrt.banded import BandSeparator
 from stemgenrt.conditioned_streaming_export import ConditionedStreaming,export_fp32
 from stemgenrt.specialist import SpecialistSeparator
 
 
-@pytest.mark.parametrize("arm",["second_pass","input","flipped_donor","ordinary_reuse","flipped_reuse","upper_voice"])
+@pytest.mark.parametrize("arm",["second_pass","input","flipped_donor","ordinary_reuse","flipped_reuse","upper_voice","attribution"])
 def test_conditioned_streaming_alignment_and_partial_flush(arm,tmp_path):
     ort=pytest.importorskip("onnxruntime")
     torch.manual_seed(20261211)
@@ -21,8 +21,12 @@ def test_conditioned_streaming_alignment_and_partial_flush(arm,tmp_path):
     if arm=="input":expected=partial.render(peers,w,"cpu",gain)
     elif arm in reused.ARMS:expected=reused.render(peers,w,"cpu",gain,arm)
     elif arm=="upper_voice":expected=cleared.render(peers,w,"cpu",{arm:(arm,.5)},{arm:gain},arm)
+    elif arm=="attribution":
+        coeff=torch.tensor([.2,.4,-.3],dtype=torch.float64)
+        expected=attribution.render(peers,w,"cpu",gain,coeff)
     else:expected=cascade.render(peers,w,"cpu",{"second_pass":torch.tensor(gain)},arm)
-    path=tmp_path/(arm+".onnx");info=export_fp32(peers,arm,gain,path,{"synthetic_fixture":True},vocal_fraction=.5 if arm=="upper_voice" else 0.);contract=info["interface"]
+    path=tmp_path/(arm+".onnx");info=export_fp32(peers,"second_pass" if arm=="attribution" else arm,gain,path,{"synthetic_fixture":True},
+        vocal_fraction=.5 if arm=="upper_voice" else 0.,attribution=("projected",coeff) if arm=="attribution" else None);contract=info["interface"]
     assert ("pending_gate" in contract["state_names"]) == (arm not in ("input", *reused.ROUTED))
     assert ("vocal_fir_history" in contract["state_names"]) == (arm=="upper_voice")
     opts=ort.SessionOptions();opts.intra_op_num_threads=opts.inter_op_num_threads=1
