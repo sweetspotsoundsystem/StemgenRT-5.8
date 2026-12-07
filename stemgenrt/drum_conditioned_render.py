@@ -62,6 +62,15 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="shared-bass-cascade-training-v1":
+        from . import shared_bass_training as native
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "deployed_objective"
+        if arm not in native.RECIPE.arms:cli.error("Select a direct or deployed Bass objective")
+        load=lambda:{"second_pass":teacher_gain(p,"cuda")}
+        def render(peers,w,gain):
+            net=native.load_deployed(p,a.plan_sha256,peers,a.checkpoint,a.checkpoint_sha256,arm)
+            return method.render(net,w,"cuda",gain)
     elif p["schema"]=="causal-rhythm-exchange-v1":
         from . import rhythm_exchange as rhythm
         from .bandwise_drum_blend import teacher_gain

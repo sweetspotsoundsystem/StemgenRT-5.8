@@ -34,7 +34,7 @@ def stream(child, waves, device, block=BLOCK):
     return result
 
 
-def activity(mixture,bass,device):
+def activity(mixture,bass,device,*,output_device="cpu"):
     """Use the previous 16 hops of physical mixture and estimated Bass, with a one-hop crossfade."""
     frames=mixture.shape[-1];extra=(-frames)%HOP;rows=[]
     for key in ("mixture","bass","remaining"):
@@ -47,14 +47,16 @@ def activity(mixture,bass,device):
         power=torch.cat(powers,1)
         prefix=F.pad(power.cumsum(1),(1,0));ends=torch.arange(power.shape[1],device=device)
         mean=(prefix[:,ends]-prefix[:,(ends-16).clamp_min(0)])/16
-        rows.append(mean.clamp_min(0).sqrt())
+        # The activity is constant at silence. Keep its backward derivative finite there.
+        positive=mean>0
+        rows.append(torch.where(positive,torch.where(positive,mean,1.).sqrt(),0.))
     mixture_rms,bass_rms,residual_rms=rows
     den=mixture_rms.clamp_min(1e-8)
     protected=lambda ratio:((ratio-.02)/.08).clamp(0,1)
     current=(protected(bass_rms/den)*protected(residual_rms/den)*((mixture_rms-.002)/.008).clamp(0,1)).float()
     previous=F.pad(current[:,:-1],(1,0))
     fade=(.5-.5*torch.cos(torch.arange(HOP,device=device,dtype=torch.float64)*math.pi/(HOP-1))).float()
-    return (previous[...,None]+(current-previous)[...,None]*fade).flatten(1)[:,:frames].cpu()
+    return (previous[...,None]+(current-previous)[...,None]*fade).flatten(1)[:,:frames].to(output_device)
 
 
 @torch.inference_mode()
