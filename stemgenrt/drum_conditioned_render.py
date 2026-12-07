@@ -62,6 +62,13 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="rotated-stereo-basis-v1":
+        from . import rotated_stereo_basis as rotated
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "rotation_pair"
+        if arm not in rotated.ARMS:cli.error("Select mid_side or rotation_pair")
+        load=lambda:(teacher_gain(p,"cuda"),rotated.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:rotated.render(peers,w,"cuda",weights[0],arm,weights[1])
     elif p["schema"]=="causal-stereo-wiener-v1":
         from . import stereo_wiener as spatial
         from .bandwise_drum_blend import teacher_gain
