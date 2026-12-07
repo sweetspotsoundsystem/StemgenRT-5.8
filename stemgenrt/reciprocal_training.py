@@ -218,6 +218,20 @@ def summarize(docs,arm,base,seed):
     return table
 
 
+def adjusted_artist_interval(docs, arm, base, metric, seed, comparisons):
+    roots = sorted({d["item"]["root"] for d in docs})
+    rng = np.random.default_rng(seed)
+    samples = []
+    for root in roots:
+        v = np.asarray([value for d in docs if d["item"]["root"] == root and
+                        (value := artist_metrics(d, arm, base)[metric]) is not None])
+        if len(v) == 0:
+            return [None, None]
+        samples.append(v[rng.integers(len(v), size=(20000, len(v)))].mean(1))
+    alpha = .05 / (2 * comparisons)
+    return np.quantile(np.mean(samples, axis=0), [alpha, 1 - alpha]).tolist()
+
+
 def report(p,digest,out):
     ep=out/"endpoint.json"
     end=read(ep)

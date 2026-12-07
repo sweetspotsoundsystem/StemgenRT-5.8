@@ -80,15 +80,15 @@ def limited_gain(linear,quadratic):
     return torch.where(quadratic>1e-30,(-linear/quadratic.clamp_min(1e-30)).clamp(0,1),torch.zeros_like(linear))
 
 
-def calibrated(plan,path,digest,device,*,plan_sha256):
+def calibrated(plan,path,digest,device,*,plan_sha256,expected_schema="drum-conditioned-bass-v1",expected_arms=ARMS):
     if sha(path)!=digest:raise ValueError("Wrong conditioned-Bass checkpoint digest")
     saved=torch.load(path,map_location="cpu",weights_only=True)
-    if (saved["schema"]!="drum-conditioned-bass-v1" or saved["training_device"]!="cuda:0" or
+    if (saved["schema"]!=expected_schema or saved["training_device"]!="cuda:0" or
             saved["parents"]!=plan["peers"] or saved["training_runtime"]!=plan["training_runtime"] or
             saved["fit_artists"]!=[x["artist"] for x in plan["fit"]] or saved["plan_sha256"]!=plan_sha256):
         raise ValueError("Changed calibration identity, source model or runtime")
     weights=saved["weights"]
-    if tuple(weights)!=ARMS or checkpoint.state_sha256(weights)!=saved["state_sha256"] or any(
+    if tuple(weights)!=tuple(expected_arms) or checkpoint.state_sha256(weights)!=saved["state_sha256"] or any(
             t.shape!=torch.Size([]) or t.dtype!=torch.float64 or not torch.isfinite(t) or not 0<=float(t)<=1 for t in weights.values()):
         raise ValueError("Invalid fitted Bass blend")
     return {name:t.to(device) for name,t in weights.items()}

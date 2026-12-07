@@ -2,13 +2,13 @@ import numpy as np
 import pytest
 import torch
 
-from stemgenrt import drum_conditioned_bass as cascade,partial_drum_input as partial
+from stemgenrt import drum_conditioned_bass as cascade,partial_drum_input as partial,polarity_reused_bass as reused
 from stemgenrt.banded import BandSeparator
 from stemgenrt.conditioned_streaming_export import ConditionedStreaming,export_fp32
 from stemgenrt.specialist import SpecialistSeparator
 
 
-@pytest.mark.parametrize("arm",["second_pass","input"])
+@pytest.mark.parametrize("arm",["second_pass","input","flipped_donor","ordinary_reuse","flipped_reuse"])
 def test_conditioned_streaming_alignment_and_partial_flush(arm,tmp_path):
     ort=pytest.importorskip("onnxruntime")
     torch.manual_seed(20261211)
@@ -19,8 +19,10 @@ def test_conditioned_streaming_alignment_and_partial_flush(arm,tmp_path):
             for head in child.backbone.mask_heads:head.weight.normal_(std=.004)
     w=torch.randn(1,2,128*30-37)*.065;gain=.5
     if arm=="input":expected=partial.render(peers,w,"cpu",gain)
+    elif arm in reused.ARMS:expected=reused.render(peers,w,"cpu",gain,arm)
     else:expected=cascade.render(peers,w,"cpu",{"second_pass":torch.tensor(gain)},arm)
     path=tmp_path/(arm+".onnx");info=export_fp32(peers,arm,gain,path,{"synthetic_fixture":True});contract=info["interface"]
+    assert ("pending_gate" in contract["state_names"]) == (arm not in ("input", *reused.ROUTED))
     opts=ort.SessionOptions();opts.intra_op_num_threads=opts.inter_op_num_threads=1
     session=ort.InferenceSession(str(path),opts,providers=["CPUExecutionProvider"])
     state0=[np.zeros(shape,np.float32) for shape in contract["input_shapes"][2:]]
