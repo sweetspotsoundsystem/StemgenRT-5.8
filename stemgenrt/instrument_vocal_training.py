@@ -28,12 +28,17 @@ def views(media,guards):
 
 @torch.inference_mode()
 def measure(peers,mix,truth,start,bass_gain,device,weights=None):
-    drums,original,bass,voice,moves=model.signals(peers,mix,device,bass_gain)
+    return score_signals(model.signals(peers,mix,device,bass_gain),mix,truth,start,device,weights)
+
+
+@torch.inference_mode()
+def score_signals(outputs,mix,truth,start,device,weights=None):
+    drums,original,bass,voice,moves=outputs
     zero=lambda *shape:torch.zeros(*shape,device=device,dtype=torch.float64)
     signal=zero(len(mix),4);mass=zero(len(mix))
     errors={k:zero(len(mix),4) for k in ("parent","teacher",*(weights or {}))}
     closures=dict.fromkeys(errors,0.)
-    moments={k:zero(len(mix),3) for k in model.ARMS}
+    moments={k:zero(len(mix),3) for k in moves}
     for left in range(start,mix.shape[-1],cascade.BLOCK):
         sl=slice(left,left+cascade.BLOCK)
         m,d,b0,b,v=[x[...,sl].to(device) for x in (mix,drums,original,bass,voice)]
@@ -108,6 +113,11 @@ def assess(p,digest,out,children,label):
     peers=fader_null.peer_models(children);device=next(peers.parameters()).device
     ep=out/"endpoint.json";e=read(ep)
     weights=model.load_weights(p,out/"vocals.pt",e["checkpoint_sha256"],digest,device);gain=teacher_gain(p,device)
+    score_panel(p,digest,out,children,label,device,lambda m,r,s:measure(peers,m,r,s,gain,device,weights))
+
+
+def score_panel(p,digest,out,children,label,device,evaluate):
+    ep=out/"endpoint.json"
     tracks=children[0]
     if label=="development":
         ref=p["valid"];manifest=data.load_manifest(ref["path"],expected_split="valid",expected_sha256=ref["sha256"],verify_audio_hashes=False)
@@ -120,10 +130,10 @@ def assess(p,digest,out,children,label):
                 if any(read(f)[k]!=v for k,v in identity.items()):raise ValueError("Changed vocal full-song score")
                 continue
             track=tracks[item["id"]];check_track(track,item);media=source.recording(track)
-            whole,=measure(peers,media["mixture"][None],{k:media[k][None] for k in fader_null.SOURCES},0,gain,device,weights);guards=[]
+            whole,=evaluate(media["mixture"][None],{k:media[k][None] for k in fader_null.SOURCES},0);guards=[]
             for at in (item["offsets"][0],item["offsets"][-1]):
                 allowed(p);n=p["warmup_samples"]+p["scored_samples"];mixes,refs=views({k:v[...,at:at+n] for k,v in media.items()},True)
-                vals=measure(peers,mixes[1:],{k:v[1:] for k,v in refs.items()},p["warmup_samples"],gain,device,weights)
+                vals=evaluate(mixes[1:],{k:v[1:] for k,v in refs.items()},p["warmup_samples"])
                 guards.append(dict(offset=at,**dict(zip(model.KINDS[1:],vals,strict=True))))
             save(f,identity|dict(song=whole,guards=guards,media_sha256={k:track.files[k].sha256 for k in media}))
             del media,mixes,refs
