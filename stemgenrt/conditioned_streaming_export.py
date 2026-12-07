@@ -9,14 +9,14 @@ import torch
 from torch import nn
 
 from . import drum_conditioned_bass as cascade
-from . import fader_null, partial_drum_input
+from . import fader_null, partial_drum_input, polarity_reused_bass as reused
 from .independent_export import _exporter
 from .peer_readout_training import read, sha
 from .vocal_symmetry_training import systems
 
 
 HOP=128
-MODES=("second_pass","input")
+MODES=("second_pass","input",*reused.ARMS)
 
 
 class ConditionedStreaming(nn.Module):
@@ -25,10 +25,11 @@ class ConditionedStreaming(nn.Module):
         super().__init__()
         if set(peers)!=set(("drums","bass","vocals")) or arm not in MODES or not 0<=gain<=1:
             raise ValueError("Supply the frozen Drums, Bass and Vocals specialists and a valid calibrated arm")
+        self.uses_delayed_gate = arm != "input" and arm not in reused.ROUTED
         self.arm=arm
         self.gain=float(gain)
         roles=["drums","vocals"]
-        if arm=="second_pass":roles.append("original_bass")
+        if arm!="input":roles.append("original_bass")
         roles.append("conditioned_bass")
         self.children_by_role=nn.ModuleDict()
         names=[];shapes=[];self.groups={}
@@ -42,8 +43,8 @@ class ConditionedStreaming(nn.Module):
         self.drums_history=names.index("drums_audio_history")
         self.delay_state=len(names)
         extra=(("gate_power",[1,3,16]),("previous_gate",[1,1,1]),("previous_valid",[1,1,HOP]),
-               ("pending_sources",[1,4 if arm=="second_pass" else 3,2,HOP]),("pending_valid",[1,1,HOP]),("received_input",[1]))
-        if arm=="second_pass":extra+=(("pending_gate",[1,1,HOP]),)
+               ("pending_sources",[1,4 if arm!="input" else 3,2,HOP]),("pending_valid",[1,1,HOP]),("received_input",[1]))
+        if self.uses_delayed_gate:extra+=(("pending_gate",[1,1,HOP]),)
         names.extend(n for n,_ in extra);shapes.extend(shape for _,shape in extra)
         self.contract=dict(state_names=names,input_names=["audio_chunk","valid_samples",*names],
            output_names=["separated_chunk",*["next_"+k for k in names]],input_shapes=[[1,2,HOP],[1],*shapes],
@@ -75,8 +76,8 @@ class ConditionedStreaming(nn.Module):
 
         drums=process("drums",raw)*previous_valid
         vocals=process("vocals",raw)*previous_valid
-        bass=process("original_bass",raw)*previous_valid if self.arm=="second_pass" else None
-        driver=bass if self.arm=="second_pass" else drums
+        bass=process("original_bass",raw)*previous_valid if self.arm!="input" else None
+        driver=bass if self.arm!="input" else drums
         rms=power.mean(-1).clamp_min(0).sqrt()
         mix_rms,driver_rms,residual_rms=rms.unbind(1)
         denom=mix_rms.clamp_min(1e-8)
@@ -84,11 +85,19 @@ class ConditionedStreaming(nn.Module):
         envelope=previous_gate+(gate-previous_gate)*self.fade
         energies=torch.stack((physical,driver,physical-driver),1).square().mean((2,3)).unsqueeze(-1)
         next_power=torch.cat((power[...,1:],energies),-1)
-        subtraction=drums if self.arm=="second_pass" else self.gain*envelope*drums
-        refined=process("conditioned_bass",physical-subtraction)
-        if self.arm=="second_pass":
+        if self.arm in reused.ARMS:
+            conditioned=reused.conditioned_input(physical,drums,envelope,self.arm)
+        else:
+            subtraction=drums if self.arm=="second_pass" else self.gain*envelope*drums
+            conditioned=physical-subtraction
+        refined=process("conditioned_bass",conditioned)
+        if self.arm!="input":
             delayed_mix,delayed_drums,delayed_bass,delayed_vocals=pending.unbind(1)
-            refined=delayed_bass+self.gain*state[-1]*(refined-delayed_bass)
+            if self.arm in reused.ARMS:
+                output_gate = state[-1] if self.uses_delayed_gate else None
+                refined=delayed_bass+self.gain*reused.difference(refined,delayed_bass,output_gate,self.arm)
+            else:
+                refined=delayed_bass+self.gain*state[-1]*(refined-delayed_bass)
             next_pending=torch.stack((physical,drums,bass,vocals),1)
         else:
             delayed_mix,delayed_drums,delayed_vocals=pending.unbind(1)
@@ -97,7 +106,7 @@ class ConditionedStreaming(nn.Module):
         other=delayed_mix-((delayed_drums+refined)+delayed_vocals)
         estimates=torch.stack((delayed_drums,refined,delayed_vocals,other),1)
         extra=(next_power,gate,valid,next_pending,previous_valid,torch.ones_like(started))
-        return (estimates,*next_states,*extra,*((envelope,) if self.arm=="second_pass" else ()))
+        return (estimates,*next_states,*extra,*((envelope,) if self.uses_delayed_gate else ()))
 
 
 def export_fp32(peers,arm,gain,destination,provenance):

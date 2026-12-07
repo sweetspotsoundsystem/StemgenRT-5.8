@@ -29,12 +29,18 @@ def views(media,guards):
 
 @torch.inference_mode()
 def score_material(peers,mixture,refs,device,start,weights=None):
-    bass,drums,vocals,direction=method.outputs(peers,mixture,device,refs["drums"])
+    signals=method.outputs(peers,mixture,device,refs["drums"])
+    return score_directions(signals,mixture,refs,device,start,weights)
+
+
+def score_directions(signals,mixture,refs,device,start,weights=None):
+    """Accumulate physical stem errors and fitting moments for supplied Bass waveform changes."""
+    bass,drums,vocals,direction=signals
     n=mixture.shape[0]
     zeros=lambda *shape:torch.zeros(*shape,device=device,dtype=torch.float64)
     signal=zeros(n,4);mix_power=zeros(n);errors={"parent":zeros(n,4)}
-    moments={k:zeros(n,3) for k in method.ARMS}
-    if weights is not None:errors.update({k:zeros(n,4) for k in method.ARMS})
+    moments={k:zeros(n,3) for k in direction}
+    if weights is not None:errors.update({k:zeros(n,4) for k in direction})
     closures={k:0. for k in errors}
     for left in range(start,mixture.shape[-1],method.BLOCK):
         region=slice(left,left+method.BLOCK)
@@ -64,19 +70,20 @@ def score_material(peers,mixture,refs,device,start,weights=None):
     return result
 
 
-def fit(plan,digest,out,children):
+def fit(plan,digest,out,children,*,arms=method.ARMS,measurement=score_material,schema="drum-conditioned-bass-v1",replay=False):
     device=next(children[3].parameters()).device
     if device.type!="cuda":raise RuntimeError("The calibration and all learned coefficients require CUDA")
     net=fader_null.peer_models(children);folder=out/"fit";folder.mkdir(exist_ok=True);seen=set();files={};artists=[]
     for i,item in enumerate(plan["fit"]):
         allowed(plan);f=folder/f"{i:03}.json";track=children[0][item["id"]];check_track(track,item)
         if not f.exists():
+            if replay:raise ValueError("Cannot replay missing fitting artist")
             rows=[]
             for j,point in enumerate(item["passages"]):
                 allowed(plan);at=point["offset"];media=read_audio(track,at,plan,seen)
                 guards=j in (0,len(item["passages"])-1)
                 mixture,truth=views(media,guards)
-                stats=score_material(net,mixture,truth,device,plan["warmup_samples"])
+                stats=measurement(net,mixture,truth,device,plan["warmup_samples"])
                 rows.extend(dict(kind=k,offset=at,**v) for k,v in zip(method.KINDS if guards else ("ordinary",),stats,strict=True))
             save(f,dict(plan_sha256=digest,item=item,rows=rows,device=str(device)))
         doc=read(f)
@@ -86,7 +93,7 @@ def fit(plan,digest,out,children):
         print("fit artist",i+1,item["artist"],flush=True)
     with record_lock(out/"fit.lock"):
         allowed(plan)
-        lin=torch.zeros(len(method.ARMS),device=device,dtype=torch.float64);quad=torch.zeros_like(lin)
+        lin=torch.zeros(len(arms),device=device,dtype=torch.float64);quad=torch.zeros_like(lin)
         for artist in artists:
             for kind,weight in zip(method.KINDS,(.8,.1,.1),strict=True):
                 rows=[v for v in artist["rows"] if v["kind"]==kind]
@@ -94,17 +101,18 @@ def fit(plan,digest,out,children):
                 base=make([v["errors"]["parent"] for v in rows]).sum(0)
                 floor=(1e-4*make([v["mix_energy"] for v in rows]).sum()).clamp_min(1e-12)
                 eb=base[1].maximum(floor);eo=base[3].maximum(floor)
-                for j,k in enumerate(method.ARMS):
+                for j,k in enumerate(arms):
                     sec,db,do=make([v["moments"][k] for v in rows]).sum(0)
                     lin[j]+=weight*(.8*db/eb-.2*do/eo)/len(artists)
                     quad[j]+=weight*sec*(.8/eb+.2/eo)/len(artists)
         coeff=method.limited_gain(lin,quad)
-        weights={k:coeff[j].detach().cpu() for j,k in enumerate(method.ARMS)}
+        weights={k:coeff[j].detach().cpu() for j,k in enumerate(arms)}
         state=checkpoint.state_sha256(weights)
-        doc=dict(schema="drum-conditioned-bass-v1",training_device=str(device),plan_sha256=digest,parents=plan["peers"],
+        doc=dict(schema=schema,training_device=str(device),plan_sha256=digest,parents=plan["peers"],
                  training_runtime=plan["training_runtime"],fit_artists=[r["item"]["artist"] for r in artists],
                  statistics=files,weights=weights,state_sha256=state)
         dest=out/"calibration.pt"
+        if replay and (not dest.is_file() or not (out/"endpoint.json").is_file()):raise ValueError("No completed calibration to replay")
         if dest.exists():
             prior=torch.load(dest,map_location="cpu",weights_only=True)
             if prior["state_sha256"]!=state or prior["statistics"]!=files or prior["plan_sha256"]!=digest:
@@ -113,7 +121,11 @@ def fit(plan,digest,out,children):
         endpoint=dict(plan_sha256=digest,checkpoint_sha256=sha(dest),state_sha256=state,device=str(device),fit_artists=len(artists),
                       files=files,weights={k:float(x) for k,x in weights.items()},linear=lin.tolist(),quadratic=quad.tolist())
         if (out/"endpoint.json").is_file() and read(out/"endpoint.json")!=endpoint:raise ArithmeticError("Changed recovered endpoint")
-        save(out/"endpoint.json",endpoint);print("CUDA blend",endpoint["weights"],flush=True)
+        if replay:
+            save(out/"recovery-verification.json",dict(plan_sha256=digest,device=str(device),endpoint_sha256=sha(out/"endpoint.json"),identical_coefficients=True))
+        else:
+            save(out/"endpoint.json",endpoint)
+        print("CUDA blend",endpoint["weights"],flush=True)
 
 
 def recording(track):

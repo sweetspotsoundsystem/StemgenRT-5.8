@@ -62,6 +62,12 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="polarity-reused-bass-v1":
+        from . import polarity_reused_bass as reused
+        arm=a.arm or "flipped_reuse"
+        if arm not in reused.ARMS:cli.error("Select a registered second-pass Bass arm")
+        load=lambda:reused.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm]
+        render=lambda peers,w,weight:reused.render(peers,w,"cuda",weight,arm)
     elif p["schema"]=="stereo-symmetry-cascade-v1":
         from . import stereo_symmetry_cascade as symmetry
         from .bandwise_drum_blend import teacher_gain
