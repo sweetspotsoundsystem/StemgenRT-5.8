@@ -25,6 +25,13 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="instrument-conditioned-vocals-v1":
+        from . import instrument_conditioned_vocals as instruments
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "remove_drums"
+        if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
+        load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
+        render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
     elif p["schema"]=="native-mask-distillation-v1":
         from . import native_mask_distillation as native
         arm=a.arm or "distilled"
