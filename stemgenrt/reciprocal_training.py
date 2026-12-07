@@ -147,6 +147,14 @@ def assess(p,digest,out,children,label):
     end = read(ep)
     weights = model.load_weights(p,out/"reciprocal.pt",end["checkpoint_sha256"],digest,device)
     gain = teacher_gain(p,device)
+    def evaluate(mix, truth, start):
+        return measure(net, mix, truth, start, gain, device, weights)
+    score_panel(p, digest, out, children, label, device, evaluate)
+
+
+def score_panel(p, digest, out, children, label, device, evaluate):
+    """Score the same full songs and four physical guard views for each registered arm."""
+    ep = out / "endpoint.json"
     tracks = children[0]
     if label=="development":
         ref=p["valid"]
@@ -166,13 +174,13 @@ def assess(p,digest,out,children,label):
             track=tracks[item["id"]]
             check_track(track,item)
             media=source.recording(track)
-            song,=measure(net,media["mixture"][None],{s:media[s][None] for s in fader_null.SOURCES},0,gain,device,weights)
+            song,=evaluate(media["mixture"][None],{s:media[s][None] for s in fader_null.SOURCES},0)
             guards=[]
             for at in (item["offsets"][0],item["offsets"][-1]):
                 allowed(p)
                 n=p["warmup_samples"]+p["scored_samples"]
                 mixes,refs=views({s:t[...,at:at+n] for s,t in media.items()},True)
-                rows=measure(net,mixes[1:],{s:v[1:] for s,v in refs.items()},p["warmup_samples"],gain,device,weights)
+                rows=evaluate(mixes[1:],{s:v[1:] for s,v in refs.items()},p["warmup_samples"])
                 guards.append(dict(offset=at,**dict(zip(model.KINDS[1:],rows,strict=True))))
             save(path,identity|dict(song=song,guards=guards,media_sha256={k:track.files[k].sha256 for k in media}))
             del media, mixes, refs
