@@ -825,3 +825,30 @@ record, original parent graph metadata and the matching two-pass graph. The
 host uses five specialist evaluations per physical hop and returns all four
 aligned stems after three 128-sample hops at 44.1 kHz. Flush the final partial
 hop with three valid-zero callbacks and reset between unrelated recordings.
+
+## Training a specialist on the missing vocal waveform
+
+The residual vocal expert fine-tunes a separate copy of the native Vocals
+complex mask heads on the established cascade's Other output. The original
+three specialists and the two-pass Bass gain stay frozen. The trained copy
+predicts a correction to the original vocal estimate. Its output uses the
+fixed vocal coefficient from the earlier three-source residual calibration.
+
+The training entry point is `python -m stemgenrt.residual_vocal_expert`.
+Use `fit`, `replay`, `score --panel development`, `score --panel transfer`
+and `report`, passing the registered `--plan`, `--sha256` and `--output`.
+Each of the two matched arms takes 1,024 Adam updates on CUDA with learning
+rate 0.0001. Each update uses an original stereo mix, a known vocal fader
+change and a vocal solo or mute. Both arms minimize errors in Vocals and
+physical Other. The fader-difference arm gives 25% weight to error on the
+known change in vocal level between mixes. Store the scheduled source files,
+crop offsets, fader gains, intervention labels, optimizer states and RNG.
+The public schedule builder excludes assessment artist aliases, titles and
+registered mixture digests and balances the two training corpora.
+
+Use `export --arm reference --onnx PATH` or the `fader_difference` arm to
+write a four-state expert and its metadata. The public WAV renderer uses the
+original cascade and the chosen trained second vocal model. The corresponding
+`ResidualExpertSession` composes both graphs with 384 samples of physical
+alignment. It accepts 128-sample stereo hops, masks the final partial hop and
+flushes with three zero-valid callbacks. No model weights or audio are bundled.

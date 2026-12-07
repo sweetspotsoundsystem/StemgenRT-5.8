@@ -11,12 +11,18 @@ CONTROL = "frozen_vocal"
 
 
 @torch.inference_mode()
-def signals(peers, mix, device, bass_gain, arms=ARMS):
-    if not arms or not set(arms) <= {*ARMS, CONTROL}:
-        raise ValueError("Unknown vocal residual model")
+def base_signals(peers, mix, device, bass_gain):
     first, drums, vocals, directions = cascade.outputs(peers, mix, device)
     bass = first + bass_gain * directions["second_pass"]
     residual = mix - ((drums + bass) + vocals)
+    return drums, first, bass, vocals, residual
+
+
+@torch.inference_mode()
+def signals(peers, mix, device, bass_gain, arms=ARMS):
+    if not arms or not set(arms) <= {*ARMS, CONTROL}:
+        raise ValueError("Unknown vocal residual model")
+    drums, first, bass, vocals, residual = base_signals(peers, mix, device, bass_gain)
     second = cascade.stream(peers["vocals"], residual, device)
     moves = {name: second for name in arms}
     if "activity" in moves:

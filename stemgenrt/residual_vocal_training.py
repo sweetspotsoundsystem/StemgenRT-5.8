@@ -162,15 +162,9 @@ def assess(p, digest, out, children, label):
                         lambda m, r, s: measure(peers, m, r, s, device, gain, weights))
 
 
-def report(p, digest, out):
+def summarize_results(p, digest, out, all_arms, pairs):
     ep = out / "endpoint.json"
-    end = read(ep)
-    if end["plan_sha256"] != digest or sha(out / "vocals.pt") != end["checkpoint_sha256"]:
-        raise ValueError("Changed vocal residual endpoint")
     files, panels, coverage = {}, {}, {}
-    all_arms = (*model.ARMS, model.CONTROL)
-    pairs = [(a, b) for a in all_arms for b in ("parent", "teacher")]
-    pairs += [(a, model.CONTROL) for a in model.ARMS] + [("teacher", "parent")]
     for label in ("development", "transfer"):
         docs = []
         for i, item in enumerate(p[label]):
@@ -186,6 +180,18 @@ def report(p, digest, out):
             files[label + "/" + f.name] = sha(f)
         panels[label] = {a + "_vs_" + b: scoring.summarize(docs, a, b, p["seed"]) for a, b in pairs}
         coverage[label] = dict(songs=len(docs), frames=sum(x["song"]["frames"] for x in docs))
+    return files, panels, coverage
+
+
+def report(p, digest, out):
+    ep = out / "endpoint.json"
+    end = read(ep)
+    if end["plan_sha256"] != digest or sha(out / "vocals.pt") != end["checkpoint_sha256"]:
+        raise ValueError("Changed vocal residual endpoint")
+    all_arms = (*model.ARMS, model.CONTROL)
+    pairs = [(a, b) for a in all_arms for b in ("parent", "teacher")]
+    pairs += [(a, model.CONTROL) for a in model.ARMS] + [("teacher", "parent")]
+    files, panels, coverage = summarize_results(p, digest, out, all_arms, pairs)
     criteria = {}
     for a in model.ARMS:
         t = panels["transfer"][a + "_vs_teacher"]
