@@ -25,6 +25,12 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="memory-conditioned-bass-v1":
+        from . import memory_bass as memory
+        arm=a.arm or "distilled"
+        if arm not in memory.ARMS:cli.error("Select a supervised or distilled memory head")
+        load=lambda:(memory.load_static(p,"cuda"),memory.heads_from_checkpoint(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:memory.render(peers,w,*weights,"cuda")
     elif p["schema"]=="partial-drum-input-v1":
         from . import partial_drum_input as partial
         if a.arm not in (None,"input"):cli.error("Select the input-conditioned model")
