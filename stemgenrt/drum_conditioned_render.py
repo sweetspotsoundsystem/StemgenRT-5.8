@@ -62,6 +62,13 @@ def main():
         if arm not in instruments.ARMS:cli.error("Select remove_drums or remove_drums_bass")
         load=lambda:(teacher_gain(p,"cuda"),instruments.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda"))
         render=lambda peers,w,weights:instruments.render(peers,w,"cuda",*weights,arm)
+    elif p["schema"]=="causal-rhythm-exchange-v1":
+        from . import rhythm_exchange as rhythm
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "context"
+        if arm not in rhythm.RECIPE.arms:cli.error("Select band or context rhythm exchange")
+        load=lambda:(teacher_gain(p,"cuda"),rhythm.load_head(p,a.plan_sha256,a.checkpoint,a.checkpoint_sha256,arm,"cuda"))
+        render=lambda peers,w,loaded:rhythm.render(peers,w,"cuda",*loaded)
     elif p["schema"]=="rotated-stereo-basis-v1":
         from . import rotated_stereo_basis as rotated
         from .bandwise_drum_blend import teacher_gain
