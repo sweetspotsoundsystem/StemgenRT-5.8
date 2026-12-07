@@ -120,7 +120,7 @@ def assess(p,digest,out,children,label):
     score_panel(p,digest,out,children,label,device,lambda m,r,s:measure(peers,m,r,s,gain,device,weights))
 
 
-def score_panel(p,digest,out,children,label,device,evaluate):
+def score_panel(p,digest,out,children,label,device,evaluate,*,interventions=views,kinds=model.KINDS):
     ep=out/"endpoint.json"
     tracks=children[0]
     if label=="development":
@@ -136,9 +136,9 @@ def score_panel(p,digest,out,children,label,device,evaluate):
             track=tracks[item["id"]];check_track(track,item);media=source.recording(track)
             whole,=evaluate(media["mixture"][None],{k:media[k][None] for k in fader_null.SOURCES},0);guards=[]
             for at in (item["offsets"][0],item["offsets"][-1]):
-                allowed(p);n=p["warmup_samples"]+p["scored_samples"];mixes,refs=views({k:v[...,at:at+n] for k,v in media.items()},True)
+                allowed(p);n=p["warmup_samples"]+p["scored_samples"];mixes,refs=interventions({k:v[...,at:at+n] for k,v in media.items()},True)
                 vals=evaluate(mixes[1:],{k:v[1:] for k,v in refs.items()},p["warmup_samples"])
-                guards.append(dict(offset=at,**dict(zip(model.KINDS[1:],vals,strict=True))))
+                guards.append(dict(offset=at,**dict(zip(kinds[1:],vals,strict=True))))
             save(f,identity|dict(song=whole,guards=guards,media_sha256={k:track.files[k].sha256 for k in media}))
             del media,mixes,refs
         print(label,i+1,item["artist"],flush=True)
@@ -155,8 +155,8 @@ def artist(doc,arm,baseline):
     return metrics
 
 
-def summarize(docs,arm,baseline,seed):
-    rows=[(doc["item"]["root"],artist(doc,arm,baseline)) for doc in docs]
+def summarize(docs,arm,baseline,seed,*,artist_metric=artist):
+    rows=[(doc["item"]["root"],artist_metric(doc,arm,baseline)) for doc in docs]
     tables={};roots=sorted({k for k,_ in rows})
     for key in rows[0][1]:
         groups={k:np.array([v[key] for lab,v in rows if lab==k and v[key] is not None]) for k in roots}

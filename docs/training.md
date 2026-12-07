@@ -873,3 +873,27 @@ per-hop energy ratios, the original branch errors and a frozen unbounded control
 The WAV renderer accepts `along_correction` and `nearest_waveform`.
 `BoundedVocalSession` composes the existing two-pass model and the standalone
 vocal partition with the same host projections at 384 samples of alignment.
+
+## Causal stereo Wiener refinement
+
+The power-mask control estimates each source's share of the current frequency
+bin from its two-channel spectral power. The stereo Wiener method uses the same
+source powers and estimates a complex two-by-two covariance matrix from the
+preceding 16 hops of each source. It shrinks each trace-normalized matrix 10%
+toward equal channel power. The matrices distribute the observed stereo
+mixture between sources, using both channel level and phase differences.
+
+Both models use the established four specialist calls, a trailing 1,024-sample
+analysis frame, and the last 128 samples of the inverse transform. They apply a
+common fitted strength to the proposed Drums, Bass and Vocals changes. Each
+named source is projected onto the two 0.05 dB solo/mute error bounds per hop.
+Other is recomputed from the physical stereo input.
+
+Use `python -m stemgenrt.stereo_wiener_training` with stages `fit`, `replay`,
+`score --panel development`, `score --panel transfer` and `report`, supplying
+`--plan`, `--sha256` and `--output` each time. The CUDA fit selects a global
+strength per model by artist-balanced errors on four source outputs across two
+training corpora. The held assessment includes paired full songs and six
+source-specific solo and mute interventions. The public WAV renderer accepts
+`power` and `spatial`. `StereoWienerSession` composes the authenticated two-pass
+ONNX graph with the causal host filter at 256 samples of graph alignment.
