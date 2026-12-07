@@ -25,6 +25,12 @@ def main():
         if arm not in student.ARMS:cli.error("Select a supervised or distilled student")
         load=lambda:student.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
         render=lambda peers,w,weights:student.render(peers,w,weights,"cuda",arm)
+    elif p["schema"]=="solo-evidence-routing-v1":
+        from . import solo_evidence as router
+        arm=a.arm or "discriminant"
+        if arm not in router.ARMS:cli.error("Select ratio or discriminant solo routing")
+        load=lambda:router.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")
+        render=lambda peers,w,weights:router.render(peers,w,p,weights,arm,"cuda")
     elif p["schema"] in ("hopwise-isolated-bass-v1","dual-bass-error-bounds-v1"):
         if p["schema"]=="dual-bass-error-bounds-v1":
             from . import dual_bound_bass as projected
