@@ -62,7 +62,7 @@ def anchor_gradients(p,tracks,base,student,addr,commercial,loader,seen):
     with torch.no_grad():
         d,b0,_,v,_=residual_vocal.base_signals(base,waves,device,p["teacher_gain"]);inputs=(waves-((d+b0)+v)).to(device)
         v0=v[...,warm:].to(device);w=waves.to(device)
-        activity,_=shrink.activity(w,v.to(device),torch.zeros((3,2,15),device=device,dtype=torch.float64))
+        activity,_=shrink.activity(w,v.to(device))
         fraction=activity[:,warm//128:];knots=torch.full((3,),.75,device=device,dtype=torch.float64)
         child=student["vocals"];emitted=source_consistency.render_bass(child,inputs,warm)
     named=parameters(student);weights=tuple(named.values())

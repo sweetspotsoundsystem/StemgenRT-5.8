@@ -57,10 +57,12 @@ def source(p,peers):
     return projected.load_donor(old,ref["plan_sha256"],peers,ref["checkpoint"],ref["checkpoint_sha256"],"projected_objective")
 
 
-def activity(mix,voice,history):
+def activity(mix,voice,history=None):
     """Return a causal vocal energy fraction per stereo hop and the previous fifteen pairs."""
     m,v=(_hops(x).double() for x in (mix,voice))
     energy=torch.stack((v.square().sum((1,3)),(m-v).square().sum((1,3))),1)
+    if history is None:
+        history=energy.new_zeros((len(mix),2,WINDOW-1))
     if history.shape!=(mix.shape[0],2,WINDOW-1) or history.dtype!=torch.float64 or history.device!=mix.device:
         raise ValueError("Invalid vocal activity history")
     combined=torch.cat((history,energy),-1)

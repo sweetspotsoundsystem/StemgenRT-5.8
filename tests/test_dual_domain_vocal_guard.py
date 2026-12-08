@@ -24,3 +24,14 @@ def test_smallest_change_satisfies_both_vocal_gradient_halfspaces(raw,normals,ex
 def test_displacement_requires_double_precision_inputs():
     with pytest.raises(ValueError,match="double"):
         study.closest_step(torch.ones(3),torch.ones(2,3))
+
+
+def test_two_natural_domains_start_with_independent_empty_vocal_histories():
+    mixture = torch.stack((torch.ones(2, 384), torch.full((2, 384), 2.)))
+    voice = torch.stack((mixture[0] * .25, mixture[1] * .75))
+    fraction, history = study.shrink.activity(mixture, voice)
+    for idx in range(2):
+        empty = torch.zeros((1, 2, study.shrink.WINDOW - 1), dtype=torch.float64)
+        separate, tail = study.shrink.activity(mixture[idx:idx+1], voice[idx:idx+1], empty)
+        torch.testing.assert_close(fraction[idx], separate[0], rtol=0, atol=0)
+        torch.testing.assert_close(history[idx], tail[0], rtol=0, atol=0)
