@@ -60,7 +60,7 @@ def pair_schedule(original,seed):
     return [{k:v[k] for k in fields}|dict(guard=v["guard"],partner=mates[i]) for i,v in enumerate(original)]
 
 
-def views(singer,backing,guard,warm):
+def views(singer,backing,guard,warm,*,natural=False):
     if guard not in ("vocal_solo","vocal_absent") or not 0<warm<singer["mixture"].shape[-1]:
         raise ValueError("Require a registered intervention and a positive warmup")
     a,va,oa=(singer[k] for k in ("mixture","vocals","other"))
@@ -71,10 +71,11 @@ def views(singer,backing,guard,warm):
     rms=lambda x:x[...,:warm].double().square().mean().sqrt()
     scale=(rms(bg_a)/rms(bg_b).clamp_min(1e-12)).clamp(.5,2.).float()
     solo=guard=="vocal_solo"
-    mix=torch.stack((a,va+scale*bg_b,va if solo else bg_a))
+    if natural:scale=scale.new_ones(())
+    mix=torch.stack((a,a if natural else va+scale*bg_b,va if solo else bg_a))
     limiter=(.95/mix.abs().amax().clamp_min(1e-12)).clamp_max(1.)
     targets=torch.stack((va,va,va if solo else torch.zeros_like(va)))
-    other=torch.stack((oa,scale*ob,torch.zeros_like(oa) if solo else oa))
+    other=torch.stack((oa,oa if natural else scale*ob,torch.zeros_like(oa) if solo else oa))
     return limiter*mix,limiter*targets,limiter*other,scale,limiter
 
 
@@ -107,7 +108,7 @@ def losses(mix,instruments,candidate,incumbent,voice,other,window=4096):
     return ordinary,delta
 
 
-def step(p,tracks,base,students,opts,address,seen,*,incumbent):
+def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None):
     allowed(p);device=next(base.parameters()).device
     if (device.type!="cuda" or p["fit_device"]!="cuda" or torch.cuda.device_count()!=1
             or os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"]):
@@ -120,7 +121,9 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent):
     if address["artist"]==partner["artist"] or address["root"]!=partner["root"]:
         raise ValueError("The two training excerpts must have distinct artists in the same corpus")
     warm=p["warmup_samples"]
-    waves,voices,others,scale,limit=views(load(address),load(partner),address["guard"],warm)
+    singer=load(address)
+    backing=singer if natural else load(partner)
+    waves,voices,others,scale,limit=views(singer,backing,address["guard"],warm,natural=natural)
     with torch.no_grad():
         cpu=waves.cpu();d,b0,b,v,_=residual_vocal.base_signals(base,cpu,device,p["teacher_gain"])
         inputs=(cpu-((d+b0)+v)).to(device)
@@ -139,7 +142,7 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent):
             extra=emitted+(differentiable-differentiable.detach())
             y=trained.deployed_vocal(m,v0,extra,fraction,knots)
             ordinary,delta=losses(m,db,y,baseline,target,bg)
-            loss=ordinary if arm==RECIPE.arms[0] else (1.-CONSISTENCY)*ordinary+CONSISTENCY*delta
+            loss=ordinary if supervised_only or arm==RECIPE.arms[0] else (1.-CONSISTENCY)*ordinary+CONSISTENCY*delta
             if loss.device!=device or not torch.isfinite(loss):raise ArithmeticError("Invalid CUDA accompaniment loss")
             loss.backward()
         params=tuple(parameters(student).values())
@@ -151,7 +154,7 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent):
             upper=early.bounds.bound_ratios(m,v0,y).amax(0).tolist()
         rows[arm]=dict(supervised=ordinary.item(),null=delta.item(),loss=loss.item(),gradient_norm=norm.item(),worst_vocal_ratios=upper,
                        incumbent_peak_difference=float((y.detach()-baseline).abs().max()))
-    return dict(address=address,training_device=str(device),source_checkpoint_sha256=p["projected_reference"]["checkpoint_sha256"],
+    return dict(address=address,training_device=str(device),source_checkpoint_sha256=source_sha or p["projected_reference"]["checkpoint_sha256"],
                 audio_sha256=checkpoint.state_sha256({"mix":waves,"vocals":voices,"other":others}),
                 incumbent_sha256=checkpoint.state_sha256({"early_input":inputs,"incumbent_vocal":baseline}),
                 accompaniment_scale=scale.item(),common_output_scale=limit.item(),arms=rows)
