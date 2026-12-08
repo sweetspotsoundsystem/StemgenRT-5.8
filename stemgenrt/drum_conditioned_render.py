@@ -108,6 +108,13 @@ def main():
         if arm not in bounded.ARMS:cli.error("Select along_correction or nearest_waveform")
         load=lambda:(teacher_gain(p,"cuda"),bounded.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm].item())
         render=lambda peers,w,weights:bounded.render(peers,w,"cuda",weights[0],arm,weights[1])
+    elif p["schema"]=="vocal-correction-shrinkage-v1":
+        from . import vocal_correction_shrinkage as shrink
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "vocal_activity"
+        if arm not in shrink.ARMS:cli.error("Select constant or vocal_activity shrinkage")
+        load=lambda:(teacher_gain(p,"cuda"),shrink.load(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm])
+        render=lambda peers,w,weights:shrink.render(peers,w,"cuda",weights[0],shrink.source(p,peers),weights[1])
     elif p["schema"]=="vocal-band-head-selection-v1":
         from . import vocal_band_heads as heads, projected_vocal_expert as projected
         from .bandwise_drum_blend import teacher_gain
