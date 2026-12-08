@@ -108,6 +108,15 @@ def main():
         if arm not in bounded.ARMS:cli.error("Select along_correction or nearest_waveform")
         load=lambda:(teacher_gain(p,"cuda"),bounded.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm].item())
         render=lambda peers,w,weights:bounded.render(peers,w,"cuda",weights[0],arm,weights[1])
+    elif p["schema"]=="vocal-band-head-selection-v1":
+        from . import vocal_band_heads as heads, projected_vocal_expert as projected
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "band_donors"
+        if arm not in heads.ARMS:cli.error("Select one_donor or band_donors")
+        load=lambda:(teacher_gain(p,"cuda"),projected.strength(p,"cuda"))
+        def render(peers,w,weights):
+            child=heads.load_donor(p,a.plan_sha256,peers,a.checkpoint,a.checkpoint_sha256,arm)
+            return projected.render(peers,child,w,"cuda",*weights)
     elif p["schema"] in ("projected-vocal-expert-v1","vocal-priority-training-v1"):
         if p["schema"]=="vocal-priority-training-v1":
             from . import vocal_priority_training as projected

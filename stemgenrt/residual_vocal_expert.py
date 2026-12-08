@@ -140,13 +140,15 @@ class ResidualExpertSession(residual_mining.ResidualMiningSession):
     """Use the original two-pass cascade with a separately trained four-state vocal graph."""
     origin_key = "residual_vocal_expert"
     arms = RECIPE.arms
+    count_key = "steps"
+    expected_count = STEPS
 
     def __init__(self, base, base_info, expert, expert_info, plan_sha, checkpoint_sha, arm, weight):
         origin = expert_info.get("provenance", {}).get(self.origin_key, {})
         architecture = expert_info.get("architecture", {})
         interface = expert_info["interface"]
         if (arm not in self.arms or origin.get("arm") != arm or origin.get("plan_sha256") != plan_sha
-                or origin.get("checkpoint_sha256") != checkpoint_sha or origin.get("steps") != STEPS
+                or origin.get("checkpoint_sha256") != checkpoint_sha or origin.get(self.count_key) != self.expected_count
                 or origin.get("parents") != base_info.get("child_weight_sha256")
                 or architecture.get("source_order") != ["vocals"] or architecture.get("graph_alignment_samples") != 128
                 or interface["input_names"] != [v.name for v in expert.get_inputs()]
