@@ -62,9 +62,10 @@ def criteria(panels,arm):
     return checks,positive
 
 
-def main(*,schema=SCHEMA,method=trained,qualification=criteria,references=("serial","parallel"),authenticate=source,models_for=selection):
+def main(*,schema=SCHEMA,method=trained,qualification=criteria,references=("serial","parallel"),authenticate=source,models_for=selection,
+         labels=PANELS,count_key="earlier_catalogues_with_positive_four_stem_interval"):
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("stage",choices=("score","report"));ap.add_argument("--panel",choices=PANELS)
+    ap.add_argument("stage",choices=("score","report"));ap.add_argument("--panel",choices=labels)
     ap.add_argument("--plan",type=Path,required=True);ap.add_argument("--output",type=Path,required=True);ap.add_argument("--sha256",required=True)
     a=ap.parse_args();p=read(a.plan)
     if (sha(a.plan)!=a.sha256 or p["schema"]!=schema or p["score_device"]!="cuda" or p["optimizer_updates"]!=0
@@ -77,13 +78,13 @@ def main(*,schema=SCHEMA,method=trained,qualification=criteria,references=("seri
         pairs=[(arm,base) for arm in arms for base in ("teacher","parent")]+[(references[1],references[0]),("teacher","parent")]
         pairs.extend((arm,base) for arm in scored for base in references)
         if len(scored)==2:pairs.append((scored[1],scored[0]))
-        panels,coverage,files,tails=catalog.summarize(p,a.sha256,a.output,arms,pairs,labels=PANELS)
+        panels,coverage,files,tails=catalog.summarize(p,a.sha256,a.output,arms,pairs,labels=labels)
         checks,counts={},{}
         for arm in p["candidates"]:
             checks[arm],counts[arm]=qualification(panels,arm)
         confirmed={arm:counts[arm]>=2 and all(all(row.values()) for row in checks[arm].values()) for arm in p["candidates"]}
         save(a.output/"result.json",dict(plan_sha256=a.sha256,panels=panels,coverage=coverage,files=files,vocal_tails=tails,criteria=checks,
-             earlier_catalogues_with_positive_four_stem_interval=counts,confirmed=confirmed,qualifies=any(confirmed.values())))
+             confirmed=confirmed,qualifies=any(confirmed.values()),**{count_key:counts}))
         return
     if os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"] or not torch.cuda.is_available() or torch.cuda.device_count()!=1:
         raise RuntimeError("The registered catalogue GPU is unavailable")
