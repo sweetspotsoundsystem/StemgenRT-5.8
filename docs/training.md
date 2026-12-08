@@ -980,3 +980,9 @@ GPU calibration maximizes Other gain subject to ordinary vocal means by corpus, 
 ### Catalogue confirmation of a post-projection gain
 
 The conditional `stemgenrt.shrinkage_catalogues` assessment compares qualifying gain curves with the established four-call model, the unshrunk trained caller and the equally bounded frozen donor. The 295 recordings also appeared in the earlier Other-primary study. They are held out of all weight and gain fitting. The report applies the original Other and vocal noninferiority thresholds on each catalogue and includes the tenth percentile of artist vocal gains.
+
+### Schedule the residual vocal expert alongside conditioned Bass
+
+The parallel caller computes the vocal expert input from the original Drums, Bass and Vocals estimates. The conditioned Bass and projected-objective vocal ONNX sessions then accept independent inputs in the same callback. The host applies the calibrated 0.75 gain after the vocal projection and forms Other from the physical mixture, original Drums, refined Bass and corrected Vocals. It requires two hops of graph alignment at 44.1 kHz. The serial control feeds the refined Bass residual into the same trained vocal expert and requires three hops.
+
+The native vocal weights come from the 1,024-update CUDA objective in `stemgenrt.projected_vocal_expert`. The gain comes from `stemgenrt.vocal_shrinkage_training`. Both schedules reuse the recorded checkpoint. Run `python -m stemgenrt.parallel_vocal_evaluation` with its registered plan for the matched complete-song screen. `stemgenrt.drum_conditioned_render` renders either schedule from a stereo WAV. For host replay, open `ParallelSession.from_plan(plan_path, plan_sha256)` as a context manager, pass 128-sample FP32 stereo hops to `step(chunk, valid)`, and finish with two zero hops of count zero. Discard the first two emitted hops and trim the padded tail to the original frame count.
