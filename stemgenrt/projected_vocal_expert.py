@@ -53,7 +53,7 @@ def objective(wave, instruments, anchor, residual, vocal_target, other_target, p
     return torch.dot(weights, vocal_ratio), torch.dot(weights, other_ratio)
 
 
-def step(p, tracks, base, students, optimizers, address, seen):
+def training_inputs(p, tracks, base, address, seen):
     allowed(p)
     device = next(base.parameters()).device
     if p["fit_device"] != "cuda" or device.type != "cuda" or torch.cuda.device_count() != 1:
@@ -68,6 +68,12 @@ def step(p, tracks, base, students, optimizers, address, seen):
     anchor_hash = checkpoint.state_sha256({"vocal": vocal, "residual": residual})
     donor = residual.to(device)
     scored = [x[..., warm:].to(device) for x in (waves, drums+bass, vocal, residual, target, background)]
+    return device, donor, scored, audio_hash, anchor_hash
+
+
+def step(p, tracks, base, students, optimizers, address, seen):
+    device, donor, scored, audio_hash, anchor_hash = training_inputs(p, tracks, base, address, seen)
+    warm = p["warmup_samples"]
     mix, _, anchor = scored[:3]
     reports = {}
     for arm, student in students.items():
@@ -164,12 +170,14 @@ def measure(peers, donors, m, truth, start, device, bass_gain, gain):
     return records
 
 
-def assess(p, digest, out, children, label):
+def assess(p, digest, out, children, label, *, recipe=RECIPE, loader=load_donor, controls=None):
     peers = fader_null.peer_models(children)
     device = next(peers.parameters()).device
     end = read(out/"endpoint.json")
-    donors = {a: load_donor(p, digest, peers, out/"paired.pt", end["checkpoint_sha256"], a) for a in RECIPE.arms}
+    donors = {a: loader(p, digest, peers, out/"paired.pt", end["checkpoint_sha256"], a) for a in recipe.arms}
     donors[CONTROL] = peers["vocals"]
+    if controls is not None:
+        donors.update(controls(p, peers))
     def evaluate(m, truth, start):
         return measure(peers, donors, m, truth, start, device, p["teacher_gain"], p["correction_gain"])
     scoring.score_panel(p, digest, out, children, label, device, evaluate, interventions=study.views, kinds=study.KINDS)
@@ -202,18 +210,19 @@ def report(p, digest, out):
     print("Held projected vocal comparison", passed, flush=True)
 
 
-def main():
+def main(protocol=None):
+    protocol = sys.modules[__name__] if protocol is None else protocol
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("stage", choices=("fit","replay","score","report","export"))
     ap.add_argument("--panel", choices=("development","transfer"))
-    ap.add_argument("--arm", choices=RECIPE.arms)
+    ap.add_argument("--arm", choices=protocol.RECIPE.arms)
     ap.add_argument("--onnx", type=Path)
     for key in ("plan", "output"):
         ap.add_argument("--"+key, required=True, type=Path)
     ap.add_argument("--sha256", required=True)
     a = ap.parse_args()
     p = read(a.plan)
-    if (sha(a.plan)!=a.sha256 or p["schema"]!=RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=LR
+    if (sha(a.plan)!=a.sha256 or p["schema"]!=protocol.RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=LR
             or p["steps"]!=STEPS or len(p["schedule"])!=STEPS or p["schedule"]!=read(p["addresses"]["path"])["schedule"]
             or (p["warmup_samples"],p["train_scored_samples"])!=(88064,65536)
             or (a.panel is not None)!=(a.stage=="score") or (a.arm is not None)!=(a.stage=="export")
@@ -223,13 +232,13 @@ def main():
     allowed(p)
     a.output.mkdir(exist_ok=True, parents=True)
     if a.stage=="report":
-        report(p,a.sha256,a.output)
+        protocol.report(p,a.sha256,a.output)
         return
     if a.stage=="export":
         from .band_export import export_fp32
         end=read(a.output/"endpoint.json")
         base=fader_null.peer_models(systems(p,"cpu"))
-        child=load_donor(p,a.sha256,base,a.output/"paired.pt",end["checkpoint_sha256"],a.arm)
+        child=protocol.load_donor(p,a.sha256,base,a.output/"paired.pt",end["checkpoint_sha256"],a.arm)
         meta=export_fp32(child,a.onnx)
         save(a.onnx.with_suffix(".json"),meta)
         return
@@ -241,10 +250,10 @@ def main():
         raise RuntimeError("Changed projected expert training runtime or frozen model")
     children=systems(p,"cuda")
     if a.stage=="score":
-        assess(p,a.sha256,a.output,children,a.panel)
+        protocol.assess(p,a.sha256,a.output,children,a.panel)
     else:
         with record_lock(a.output/"fit.lock"):
-            fader_training.fit(p,a.sha256,a.output,children,STEPS,replay=a.stage=="replay",protocol=sys.modules[__name__])
+            fader_training.fit(p,a.sha256,a.output,children,STEPS,replay=a.stage=="replay",protocol=protocol)
 
 
 if __name__=="__main__":
