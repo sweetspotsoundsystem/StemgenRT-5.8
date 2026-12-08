@@ -127,13 +127,16 @@ def signatures(models,opts,select=parameters):
     return out
 
 
-def fit(plan,digest,out,systems_,limit,*,replay=False,protocol=None):
+def fit(plan,digest,out,systems_,limit,*,replay=False,protocol=None,initial_heads=None):
     protocol = sys.modules[__name__] if protocol is None else protocol
     base=fader.peer_models(systems_)
     if next(base.parameters()).device.type!="cuda" or not torch.cuda.is_available():
         raise ValueError("Fader fitting requires CUDA")
     options=dict(recipe=protocol.RECIPE,parameters=protocol.parameters,learning_rate=protocol.LR)
     models,opts=paired.new_students(base,**options,capturable=True)
+    if initial_heads is not None:
+        for model in models.values():
+            paired.apply_heads(model,initial_heads,parameters=protocol.parameters)
     initial=checkpoint.state_sha256(base.state_dict())
     recovery.check_runtime(plan,digest,out,create=not replay)
     saved=out/"paired.pt";first=out/"step-one.pt"
