@@ -43,7 +43,30 @@ def rank(inventory, seed):
     return sorted(inventory, key=lambda uid: hashlib.sha256((seed+" "+uid).encode()).hexdigest())
 
 
-def select(inventory, ordered, excluded, folder, warmup, scored, check_stop, *, target=96):
+def reference_vocal_fraction(voice, mixture):
+    """Compute the full stereo vocal energy fraction from aligned, unscaled reference stems."""
+    if voice.ndim!=2 or voice.shape[0]!=2 or voice.shape!=mixture.shape or voice.shape[-1]<1:
+        raise ValueError("Expected nonempty, equally long stereo reference streams")
+    voice_energy=backing_energy=0.
+    for at in range(0,voice.shape[-1],262144):
+        sl=slice(at,at+262144)
+        v=voice[...,sl].double()
+        background=mixture[...,sl].double()-v
+        voice_energy+=v.square().sum().item()
+        backing_energy+=background.square().sum().item()
+    total=voice_energy+backing_energy
+    return voice_energy/total if total>0 else 0.
+
+
+def level_strata(songs):
+    if not songs or len({v["id"] for v in songs})!=len(songs) or any(not 0<=v["reference_vocal_fraction"]<=1 for v in songs):
+        raise ValueError("Require distinct records with measured reference vocal levels")
+    order=sorted(songs,key=lambda v:(v["reference_vocal_fraction"],v["id"]))
+    lower={v["id"] for v in order[:len(songs)//2]}
+    return [v|{"root":"lower_vocal_level" if v["id"] in lower else "higher_vocal_level"} for v in songs]
+
+
+def select(inventory, ordered, excluded, folder, warmup, scored, check_stop, *, target=96, reference_levels=False):
     """Inspect source bytes in fixed rank order. Save decoded lengths for safe resume."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -87,7 +110,7 @@ def select(inventory, ordered, excluded, folder, warmup, scored, check_stop, *, 
         if "technical_exclusion" in probe:
             decisions[uid] = probe["technical_exclusion"]
             continue
-        if "stream_frames" not in probe:
+        if "stream_frames" not in probe or reference_levels and "reference_vocal_fraction" not in probe:
             try:
                 wav, lengths = decode(original, digest)
             except (ValueError, subprocess.CalledProcessError) as exc:
@@ -98,6 +121,8 @@ def select(inventory, ordered, excluded, folder, warmup, scored, check_stop, *, 
                 save(record,probe)
                 decisions[uid] = probe["technical_exclusion"]
                 continue
+            if reference_levels:
+                probe["reference_vocal_fraction"]=reference_vocal_fraction(wav["vocals"],wav["mixture"])
             del wav
             probe["stream_frames"] = lengths
             save(record,probe)
@@ -109,6 +134,7 @@ def select(inventory, ordered, excluded, folder, warmup, scored, check_stop, *, 
         offsets = [(i*available//3)//128*128 for i in (1,2)]
         songs.append(dict(id=uid, artist=names[0], title=title, root="vocal_rich", frames=n, offsets=offsets, path=str(original),
                           source_sha256=digest, mixture_fingerprint=fp, stream_frames=probe["stream_frames"]))
+        if reference_levels:songs[-1]["reference_vocal_fraction"]=probe["reference_vocal_fraction"]
         used["ids"].add(uid)
         used["artists"].update(names)
         used["titles"].add(title)
