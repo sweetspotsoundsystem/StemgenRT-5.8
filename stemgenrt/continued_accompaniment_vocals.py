@@ -49,8 +49,8 @@ def repeat_pairs(clips,seed):
     return rows
 
 
-def previous(p):
-    old=trained.previous(p,schema=RECIPE.schema)
+def previous(p,*,schema=RECIPE.schema):
+    old=trained.previous(p,schema=schema)
     source=p["continued_source"]
     if any(sha(source[k])!=source[k+"_sha256"] for k in ("plan","result","checkpoint","native")):
         raise ValueError("Changed trained accompaniment donor")
@@ -62,8 +62,8 @@ def previous(p):
     return old
 
 
-def starting(p,peers):
-    previous(p);source=p["continued_source"]
+def starting(p,peers,*,schema=RECIPE.schema):
+    previous(p,schema=schema);source=p["continued_source"]
     src=read(source["plan"])|dict(active_digest=source["plan_sha256"])
     return remix.deploy(src,peers,source["checkpoint"],source["checkpoint_sha256"],source["arm"])["vocals"]
 
@@ -101,15 +101,17 @@ def train(p,digest,out,children,*,replay):
     fader_training.fit(p,digest,out,children,STEPS,replay=replay,protocol=protocol,initial_heads=initial)
 
 
-def donors(p,digest,peers,path,h):
-    raw={a:("parallel",deploy(p|{"active_digest":digest},peers,path,h,a)["vocals"]) for a in RECIPE.arms}
-    return {"parallel":("parallel",shrink.source(previous(p),peers)),INCUMBENT:("parallel",starting(p,peers)),**raw}
+def donors(p,digest,peers,path,h,*,method=None):
+    method=sys.modules[__name__] if method is None else method
+    raw={a:("parallel",method.deploy(p|{"active_digest":digest},peers,path,h,a)["vocals"]) for a in method.RECIPE.arms}
+    return {"parallel":("parallel",shrink.source(method.previous(p),peers)),INCUMBENT:("parallel",starting(p,peers,schema=method.RECIPE.schema)),**raw}
 
 
-def assess(p,digest,out,children,label):
+def assess(p,digest,out,children,label,*,method=None):
+    method=sys.modules[__name__] if method is None else method
     peers=fader_null.peer_models(children);device=next(peers.parameters()).device;ref=p["shrinkage"]
-    models=donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
-    knots=early.load_settings(previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
+    models=donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"],method=method)
+    knots=early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
     scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots),
                         interventions=study.views,kinds=study.KINDS)
 
@@ -127,16 +129,17 @@ def criteria(panels,a):
     return tests
 
 
-def report(p,digest,out):
-    arms=("parallel",INCUMBENT,*RECIPE.arms)
+def report(p,digest,out,*,method=None):
+    method=sys.modules[__name__] if method is None else method
+    arms=("parallel",INCUMBENT,*method.RECIPE.arms)
     pairs=[(a,b) for a in arms for b in ("parent","teacher")]
-    pairs += [(a,b) for a in RECIPE.arms for b in ("parallel",INCUMBENT)]
-    pairs.extend(((RECIPE.arms[1],RECIPE.arms[0]),(INCUMBENT,"parallel"),("teacher","parent")))
-    panels,files,coverage,cert=study.summarize_results(p,digest,out,arms,pairs);checks={a:criteria(panels,a) for a in RECIPE.arms}
+    pairs += [(a,b) for a in method.RECIPE.arms for b in ("parallel",INCUMBENT)]
+    pairs.extend(((method.RECIPE.arms[1],method.RECIPE.arms[0]),(INCUMBENT,"parallel"),("teacher","parent")))
+    panels,files,coverage,cert=study.summarize_results(p,digest,out,arms,pairs);checks={a:method.criteria(panels,a) for a in method.RECIPE.arms}
     passed={k:all(v.values()) for k,v in checks.items()}
     save(out/"result.json",dict(plan_sha256=digest,endpoint_sha256=sha(out/"endpoint.json"),panels=panels,files=files,coverage=coverage,
                                certificates=cert,criteria=checks,qualified_arms=passed,qualifies=any(passed.values()),fit_device="cuda:0"))
-    print("Continued remix evaluation",passed,flush=True)
+    print(method.RECIPE.schema,passed,flush=True)
 
 
 def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None):

@@ -108,7 +108,7 @@ def losses(mix,instruments,candidate,incumbent,voice,other,window=4096):
     return ordinary,delta
 
 
-def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None):
+def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None,gradient_filter=None):
     allowed(p);device=next(base.parameters()).device
     if (device.type!="cuda" or p["fit_device"]!="cuda" or torch.cuda.device_count()!=1
             or os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"]):
@@ -145,9 +145,11 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
             loss=ordinary if supervised_only or arm==RECIPE.arms[0] else (1.-CONSISTENCY)*ordinary+CONSISTENCY*delta
             if loss.device!=device or not torch.isfinite(loss):raise ArithmeticError("Invalid CUDA accompaniment loss")
             loss.backward()
-        params=tuple(parameters(student).values())
+        named=parameters(student);params=tuple(named.values())
         if any(v.device!=device or v.grad is None or v.grad.device!=device for v in params):
             raise RuntimeError("A vocal recurrent or mask gradient left CUDA")
+        if gradient_filter is not None:
+            gradient_filter(arm,named)
         norm=torch.nn.utils.clip_grad_norm_(params,1.,error_if_nonfinite=True);opt.step()
         if any(z.device!=device for slot in opt.state.values() for z in slot.values()):raise RuntimeError("Adam moments left CUDA")
         with torch.no_grad():
