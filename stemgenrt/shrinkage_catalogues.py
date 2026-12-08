@@ -38,6 +38,13 @@ def configuration(p,peers,device):
 def score(p,digest,out,label):
     device=torch.device("cuda:0");peers=fader_null.peer_models(systems(p,"cuda"))
     donor,gain,choices=configuration(p,peers,device)
+    def evaluate(mix, truth, start):
+        return trained.measure(peers,mix,truth,start,device,donor,gain,choices,frozen=True)
+    score_panel(p,digest,out,label,device,evaluate)
+
+
+def score_panel(p,digest,out,label,device,evaluate):
+    """Score one complete recording and the same physical interventions for each artist."""
     folder=out/label;folder.mkdir(exist_ok=True);spec=p["assessments"][label]
     for i,item in enumerate(spec["songs"]):
         allowed(p);f=folder/f"{i:03}.json";ident=dict(item=item,plan_sha256=digest,panel=label,device=str(device))
@@ -47,12 +54,12 @@ def score(p,digest,out,label):
                 if any(prior[k]!=v for k,v in ident.items()):raise ValueError("Changed native catalogue recording")
                 continue
             media=catalog.material(item,spec["format"])
-            song,=trained.measure(peers,media["mixture"][None],{k:media[k][None] for k in fader_null.SOURCES},0,device,donor,gain,choices,frozen=True)
+            song,=evaluate(media["mixture"][None],{k:media[k][None] for k in fader_null.SOURCES},0)
             guards=[]
             for at in item["offsets"]:
                 allowed(p);n=p["warmup_samples"]+p["scored_samples"]
                 waves,refs=study.views({k:v[...,at:at+n] for k,v in media.items()},True)
-                rows=trained.measure(peers,waves[1:],{k:v[1:] for k,v in refs.items()},p["warmup_samples"],device,donor,gain,choices,frozen=True)
+                rows=evaluate(waves[1:],{k:v[1:] for k,v in refs.items()},p["warmup_samples"])
                 guards.append(dict(offset=at,**dict(zip(study.KINDS[1:],rows,strict=True))))
             save(f,ident|dict(song=song,guards=guards));del media,waves,refs
         print(label,i+1,item["artist"],flush=True)
@@ -69,12 +76,9 @@ def criteria(table, fixed):
                 drums_bass_exact=all(table[k]["mean"]==0 for k in ("drums","bass")), per_hop_bounds=True)
 
 
-def report(p,digest,out):
-    arms=p["candidates"]
-    pairs=[(a,b) for a in (*arms,model.FULL,model.FROZEN) for b in ("parent","teacher")]+[("teacher","parent")]
-    pairs.extend((a,b) for a in arms for b in (model.FULL,model.FROZEN))
-    if len(arms)==2:pairs.append((arms[1],arms[0]))
-    panels,thresholds,coverage,files,tails={},{},{},{},{}
+def summarize(p,digest,out,arms,pairs):
+    """Authenticate each catalogue recording and aggregate paired whole-artist statistics."""
+    panels,coverage,files,tails={},{},{},{}
     for label in PANELS:
         spec=p["assessments"][label];docs=[]
         for i,item in enumerate(spec["songs"]):
@@ -84,9 +88,9 @@ def report(p,digest,out):
                 raise ValueError("Unverified native catalogue observation")
             for observation in [row["song"],*(g[k] for g in row["guards"] for k in study.KINDS[1:])]:
                 if (max(observation["closure"].values())>2e-6 or any(observation["errors"][a][i]!=observation["errors"]["teacher"][i]
-                                                                    for i in (0,1) for a in (*arms,model.FULL,model.FROZEN))):
+                                                                    for i in (0,1) for a in arms)):
                     raise ArithmeticError("A frozen output or mixture identity changed")
-                for a in (*arms,model.FULL,model.FROZEN):
+                for a in arms:
                     maxima=observation["bounds"][a]
                     if len(maxima)!=3 or any(len(v)!=2 for v in maxima) or any(not 0<=x<=model.bounds.FACTOR*(1+1e-14) for v in maxima for x in v):
                         raise ArithmeticError("A per-hop solo or mute limit failed")
@@ -101,11 +105,20 @@ def report(p,digest,out):
                                                              for root in roots},p["seed"],spec["equal_corpus_weight"]) for key in measurements[0][1]}
         import numpy as np
         tails[label]={}
-        for a in (*arms,model.FULL,model.FROZEN):
+        for a in arms:
             values=[study.artist(v,a,"teacher")["vocals"] for v in docs]
             eligible=[v for v in values if v is not None]
             tails[label][a]=dict(artists=len(eligible),tenth=float(np.quantile(eligible,.1)) if eligible else None)
-        thresholds[label]={a:criteria(panels[label][a+"_vs_teacher"],panels[label][a+"_vs_"+model.FROZEN]) for a in arms}
+    return panels,coverage,files,tails
+
+
+def report(p,digest,out):
+    arms=p["candidates"]
+    pairs=[(a,b) for a in (*arms,model.FULL,model.FROZEN) for b in ("parent","teacher")]+[("teacher","parent")]
+    pairs.extend((a,b) for a in arms for b in (model.FULL,model.FROZEN))
+    if len(arms)==2:pairs.append((arms[1],arms[0]))
+    panels,coverage,files,tails=summarize(p,digest,out,(*arms,model.FULL,model.FROZEN),pairs)
+    thresholds={label:{a:criteria(panels[label][a+"_vs_teacher"],panels[label][a+"_vs_"+model.FROZEN]) for a in arms} for label in PANELS}
     confirmed={a:all(all(thresholds[label][a].values()) for label in PANELS) for a in arms}
     save(out/"result.json",dict(plan_sha256=digest,files=files,panels=panels,coverage=coverage,criteria=thresholds,
                                vocal_tails=tails,confirmed=confirmed,qualifies=any(confirmed.values())))
