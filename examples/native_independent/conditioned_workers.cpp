@@ -1,5 +1,6 @@
 // Compare exact causal schedules using the trained independent ONNX partitions.
 #include "graph.h"
+#include "vocal_projection.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -104,19 +105,28 @@ struct Physical {
 class Engine {
  public:
   Engine(Ort::Env& env, const Ort::SessionOptions& options, const std::filesystem::path& folder,
-         std::string mode, float gain, const std::vector<int>& cores) : mode_(std::move(mode)), gain_(gain) {
-    require(mode_ == "parent" || mode_ == "serial" || mode_ == "dependency" || mode_ == "pipeline", "Unknown schedule");
-    require(gain_ >= 0 && gain_ <= 1 && cores.size() == 5, "Invalid configuration");
-    const std::array<std::string,4> names{"drums", "bass", "vocals", "bass"};
+         std::string mode, float gain, const std::vector<int>& cores, const char* vocalPath=nullptr) : mode_(std::move(mode)), gain_(gain) {
+    require(vocalMode() || mode_ == "parent" || mode_ == "serial" || mode_ == "dependency" || mode_ == "pipeline", "Unknown schedule");
+    require(gain_ >= 0 && gain_ <= 1 && cores.size() == (vocalMode() ? 6U : 5U), "Invalid native schedule configuration");
+    require(vocalMode() == bool(vocalPath), "A vocal schedule requires its trained donor graph");
+    const std::array<std::string,5> names{"drums", "bass", "vocals", "bass", "vocals"};
     for (int i=0; i<networkCount(); ++i) {
-      graphs_[i]=std::make_unique<Graph>(env,(folder/(names[i]+".onnx")).c_str(),options);
-      require(graphs_[i]->kind == names[i], "Wrong partition order");
+      const auto path = i == 4 ? std::filesystem::path(vocalPath) : folder/(names[i]+".onnx");
+      graphs_[i]=std::make_unique<Graph>(env,path.c_str(),options);
+      require(graphs_[i]->kind == names[i], "Wrong trained graph for native worker");
       if (mode_ != "serial") workers_[i]=std::make_unique<Worker>(*graphs_[i],cores[i+1]);
     }
     for (int i=0; i<hop; ++i) fade_[i]=float(.5-.5*std::cos(double(i)*std::acos(-1.)/(hop-1)));
   }
-  int delay() const { return mode_=="parent" ? 1 : mode_=="pipeline" ? 3 : 2; }
-  int networkCount() const { return mode_=="parent" ? 3 : 4; }
+  bool vocalMode() const {
+    return mode_=="vocal_parallel" || mode_=="vocal_serial" || mode_=="vocal_pipeline";
+  }
+  int delay() const {
+    if (mode_=="parent") return 1;
+    if (mode_=="pipeline" || mode_=="vocal_serial" || mode_=="vocal_pipeline") return 3;
+    return 2;
+  }
+  int networkCount() const { return vocalMode() ? 5 : mode_=="parent" ? 3 : 4; }
   void reset() {
     for (int i=0; i<networkCount(); ++i) {
       for (auto* buffers : {&graphs_[i]->in,&graphs_[i]->out})
@@ -124,10 +134,11 @@ class Engine {
       std::fill(graphs_[i]->delivered.begin(),graphs_[i]->delivered.end(),0.f);
     }
     ticks_=0; previous_=Wave{}; previousValid_=0; pending_={}; older_={}; subtracted_={};
-    powers_={}; position_=0; previousGate_=0.f;
+    powers_={}; position_=0; previousGate_=0.f; early_={}; serialPending_={};
   }
   void tick(const Wave& audio, int valid, Stems& out) {
     require(valid>=0 && valid<=hop,"Invalid final sample count");
+    if (vocalMode()) { tickVocal(audio,valid,out); return; }
     const bool pipeline=mode_=="pipeline", parallel=mode_!="serial", conditioned=mode_!="parent";
     if (parallel) {
       for (int i=0; i<3; ++i) workers_[i]->submit(audio);
@@ -173,11 +184,59 @@ class Engine {
   float previousGate_=0.f;
   std::array<std::array<double,3>,16> powers_{};
   std::array<float,hop> fade_{};
-  Wave previous_{},subtracted_{};
-  Physical pending_{},older_{};
-  std::array<std::unique_ptr<Graph>,4> graphs_;
-  std::array<std::unique_ptr<Worker>,4> workers_;
+  Wave previous_{},subtracted_{},early_{};
+  Physical pending_{},older_{},serialPending_{};
+  std::array<std::unique_ptr<Graph>,5> graphs_;
+  std::array<std::unique_ptr<Worker>,5> workers_;
   Ort::RunOptions run_;
+  static Wave other(const Physical& p) {
+    Wave residual{};
+    for (size_t i=0; i<residual.size(); ++i) residual[i]=p.mixture[i]-((p.drums[i]+p.bass[i])+p.vocals[i]);
+    return residual;
+  }
+  void tickVocal(const Wave& audio, int valid, Stems& out) {
+    const bool pipeline=mode_=="vocal_pipeline", serial=mode_=="vocal_serial";
+    Wave raw=audio;
+    for (int c=0; c<2; ++c) std::fill(raw.begin()+c*hop+valid,raw.begin()+(c+1)*hop,0.f);
+    for (int i=0; i<3; ++i) workers_[i]->submit(raw);
+    if (pipeline && ticks_>=2) {
+      workers_[3]->submit(subtracted_);
+      workers_[4]->submit(early_);
+    }
+    workers_[0]->wait();
+    Physical fresh;
+    Wave reduced{};
+    fresh.valid=previousValid_; fresh.mixture=previous_;
+    for (int c=0; c<2; ++c) for (int k=0; k<fresh.valid; ++k) {
+      const int i=c*hop+k;
+      fresh.drums[i]=graphs_[0]->delivered[i];
+      reduced[i]=fresh.mixture[i]-fresh.drums[i];
+    }
+    if (!pipeline && ticks_>=1) workers_[3]->submit(reduced);
+    workers_[1]->wait(); workers_[2]->wait();
+    for (int c=0; c<2; ++c) for (int k=0; k<fresh.valid; ++k) {
+      const int i=c*hop+k;
+      fresh.bass[i]=graphs_[1]->delivered[i];
+      fresh.vocals[i]=graphs_[2]->delivered[i];
+    }
+    const Wave early=other(fresh);
+    if (!pipeline && !serial && ticks_>=1) workers_[4]->submit(early);
+    updateGate(fresh);
+    if (ticks_>=(pipeline ? 2 : 1)) workers_[3]->wait();
+    Physical refined=pipeline ? older_ : pending_;
+    for (int c=0; c<2; ++c) for (int k=0; k<refined.valid; ++k) {
+      const int i=c*hop+k;
+      refined.bass[i]+=gain_*(refined.gate[k]*(graphs_[3]->delivered[i]-refined.bass[i]));
+    }
+    if (serial && ticks_>=2) workers_[4]->submit(other(refined));
+    if (ticks_>=(serial || pipeline ? 2 : 1)) workers_[4]->wait();
+    Physical emit=serial ? serialPending_ : refined;
+    if (emit.valid)
+      emit.vocals=residual_vocal::corrected(emit.mixture,emit.vocals,graphs_[4]->delivered.data(),emit.valid);
+    out={emit.drums,emit.bass,emit.vocals,other(emit)};
+    serialPending_=refined; older_=pending_; pending_=fresh;
+    previous_=raw; previousValid_=valid; subtracted_=reduced; early_=early; ++ticks_;
+  }
   void updateGate(Physical& value) {
     std::array<double,3> total{},current{};
     for (const auto& row:powers_) for (int j=0; j<3; ++j) total[j]+=row[j];
@@ -197,7 +256,7 @@ class Engine {
 std::vector<int> cores(const std::string& s) {
   std::istringstream in(s); std::vector<int> result; std::string token;
   while (std::getline(in,token,',')) result.push_back(std::stoi(token));
-  require(result.size()==5,"Supply one coordinator and four worker CPU IDs");return result;
+  require(result.size()==5 || result.size()==6,"Supply CPU IDs for the coordinator and its workers");return result;
 }
 
 std::vector<Wave> readWave(const char* path,size_t frames) {
@@ -272,7 +331,12 @@ void benchmark(Engine& engine,const std::vector<Wave>& waves,int warm,int length
 
 int main(int argc,char** argv) {
   try {
-    require(argc>=10 && argc<=13,"Use parity|timing schedule partitions audio.bin frames gain cpu_ids output expected_ort [warm measured] [hops_per_callback]");
+    const char* donor=nullptr;
+    if (argc>=3 && std::string(argv[2]).rfind("vocal_",0)==0) {
+      require(argc>=11,"Provide the trained vocal donor after all callback arguments");
+      donor=argv[--argc];
+    }
+    require(argc>=10 && argc<=13,"Use parity|timing schedule partitions audio.bin frames gain cpu_ids output expected_ort [warm measured] [hops_per_callback] [vocal_graph]");
     const auto pinned=cores(argv[7]);pin(pinned[0]);
     require(std::string(OrtGetApiBase()->GetVersionString())==argv[9],"Unexpected ONNX Runtime");
     Ort::Env env(ORT_LOGGING_LEVEL_WARNING,"conditioned-worker-benchmark");Ort::SessionOptions options;
@@ -281,7 +345,7 @@ int main(int argc,char** argv) {
     options.AddConfigEntry("session.intra_op.allow_spinning","0");options.AddConfigEntry("session.inter_op.allow_spinning","0");
     options.AddConfigEntry("mlas.disable_kleidiai","1");
     const int frames=std::stoi(argv[5]);auto waves=readWave(argv[4],frames);
-    Engine model(env,options,argv[3],argv[2],std::stof(argv[6]),pinned);
+    Engine model(env,options,argv[3],argv[2],std::stof(argv[6]),pinned,donor);
     if (std::string(argv[1])=="parity" && (argc==10 || argc==11)) parity(model,waves,frames,argv[8],argc==11 ? std::stoi(argv[10]) : 1);
     else if (std::string(argv[1])=="timing" && (argc==12 || argc==13)) benchmark(model,waves,std::stoi(argv[10]),std::stoi(argv[11]),argv[8],argc==13 ? std::stoi(argv[12]) : 1);
     else throw std::runtime_error("Invalid benchmark stage");

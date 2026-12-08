@@ -992,3 +992,9 @@ The preregistered catalogue follow-up in `stemgenrt.parallel_vocal_catalogues` e
 ### Prospective commercial vocal evaluation
 
 The fixed serial 0.75 caller can be assessed on a separate group of previously unused vocal-rich commercial artists. `stemgenrt.prospective_commercial_artists` ranks inventory UUIDs by a frozen seed, excludes prior artists, songs, ISRCs, source hashes and acoustic fingerprints, then decodes the original five-stream stereo ALAC containers to verify aligned sample counts. The selection uses the inventory's existing activity group. It never reads separator scores. `stemgenrt.prospective_vocal_catalogue` evaluates both trained gains, the frozen bounded expert, and the established caller on the complete recordings and six source interventions. The predeclared primary comparison uses the 0.75 gain, with at least 48 vocal-eligible artists required. Media and artist inventories stay local.
+
+### Native worker replay of the trained vocal expert
+
+The C++ host in `examples/native_independent/conditioned_workers.cpp` runs the three initial estimates in parallel. It can run the two conditioned workers on the same callback (`vocal_parallel`), or launch them on the next callback alongside the next set of initial estimates (`vocal_pipeline`). The serial residual control waits for the refined Bass estimate before invoking the vocal expert. All schedules use its native trained ONNX graph, the two hopwise vocal distance bounds, and the calibrated 0.75 post-projection gain.
+
+`stemgenrt.native_vocal_workers` builds the host, checks its physical output against the corresponding Python/ONNX sessions, and records callback completion at 128, 256, and 512 samples. The benchmark reports graph alignment and callback deadlines separately. The measured runtime applies to the recorded host, CPU affinity, and ONNX Runtime build.
