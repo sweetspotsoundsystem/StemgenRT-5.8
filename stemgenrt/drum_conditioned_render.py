@@ -108,6 +108,16 @@ def main():
         if arm not in bounded.ARMS:cli.error("Select along_correction or nearest_waveform")
         load=lambda:(teacher_gain(p,"cuda"),bounded.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm].item())
         render=lambda peers,w,weights:bounded.render(peers,w,"cuda",weights[0],arm,weights[1])
+    elif p["schema"]=="parallel-vocal-regret-training-v1":
+        from . import parallel_vocal_regret as trained, parallel_residual_vocals as early
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "tail_regret"
+        if arm not in trained.RECIPE.arms:cli.error("Select mean_regret or tail_regret")
+        ref=p["shrinkage"]
+        load=lambda:(teacher_gain(p,"cuda"),early.load_settings(trained.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],"cuda"))
+        def render(peers,w,weights):
+            child=trained.deploy(p|{"active_digest":a.plan_sha256},peers,a.checkpoint,a.checkpoint_sha256,arm)["vocals"]
+            return early.render(peers,w,"cuda",weights[0],child,weights[1],"parallel")
     elif p["schema"]=="parallel-residual-vocals-v1":
         from . import parallel_residual_vocals as early, vocal_correction_shrinkage as shrink
         from .bandwise_drum_blend import teacher_gain

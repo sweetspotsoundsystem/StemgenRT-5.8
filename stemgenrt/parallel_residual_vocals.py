@@ -39,11 +39,18 @@ def correction(mix, voice, extra, fraction, knots):
 def signals(peers, mix, device, bass_gain, donor, knots, arms=ARMS):
     if not arms or not set(arms) <= set(ARMS) or len(set(arms)) != len(arms):
         raise ValueError("Choose distinct residual vocal schedules")
+    return scheduled_signals(peers, mix, device, bass_gain, knots, {a:(a,donor) for a in arms})
+
+
+@torch.inference_mode()
+def scheduled_signals(peers, mix, device, bass_gain, knots, callers):
+    if not callers or any(schedule not in ARMS for schedule,_ in callers.values()):
+        raise ValueError("Choose a registered input schedule for each vocal donor")
     drums, first, bass, voice, serial = residual_vocal.base_signals(peers, mix, device, bass_gain)
     inputs = {"serial": serial, "parallel": mix - ((drums + first) + voice)}
     scores, certificates = {}, {}
-    for arm in arms:
-        extra = cascade.stream(donor, inputs[arm], device)
+    for arm,(schedule,donor) in callers.items():
+        extra = cascade.stream(donor, inputs[schedule], device)
         result = torch.empty_like(voice)
         maxima = torch.zeros((len(mix), 3, 2), dtype=torch.float64, device=device)
         history = torch.zeros((len(mix), 2, shrink.WINDOW-1), dtype=torch.float64, device=device)
@@ -93,12 +100,17 @@ class ParallelSession:
 
     @classmethod
     def from_plan(cls, plan_path, plan_sha256, *, trace=None):
-        import onnxruntime as ort
         if sha(plan_path) != plan_sha256:
             raise ValueError("Changed parallel caller plan")
         p = read(plan_path)
         knots = load_settings(p, p["shrinkage"]["checkpoint"], p["shrinkage"]["checkpoint_sha256"], "cpu")
-        paths = p["parallel_graphs"]
+        ref = p["projected_reference"]
+        expected = dict(arm="projected_objective",plan_sha256=ref["plan_sha256"],checkpoint_sha256=ref["checkpoint_sha256"])
+        return cls.from_graphs(p["parallel_graphs"],p["teacher_gain"],knots,"projected_vocal_expert",expected,trace=trace)
+
+    @classmethod
+    def from_graphs(cls,paths,bass_gain,knots,origin_key,expected,*,trace=None):
+        import onnxruntime as ort
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = opts.inter_op_num_threads = 1
         opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -114,14 +126,12 @@ class ParallelSession:
         base = details(parent, "stemgenrt.experimental")
         part = details(bass, "stemgenrt_partition")
         voc = details(donor, "stemgenrt.experimental")
-        origin = voc["provenance"]["projected_vocal_expert"]
+        origin = voc["provenance"].get(origin_key,{})
         if (part["parent_sha256"] != paths["parent"]["sha256"] or part["source"] != "bass"
-                or origin["parents"] != base["child_weight_sha256"] or origin["arm"] != "projected_objective"
-                or origin["plan_sha256"] != p["projected_reference"]["plan_sha256"]
-                or origin["checkpoint_sha256"] != p["projected_reference"]["checkpoint_sha256"]
+                or origin.get("parents") != base["child_weight_sha256"] or any(origin.get(k)!=v for k,v in expected.items())
                 or base["architecture"]["graph_alignment_samples"] != HOP or voc["architecture"]["graph_alignment_samples"] != HOP):
             raise ValueError("Incompatible first-stage or second-stage ONNX graphs")
-        return cls(parent, bass, donor, p["teacher_gain"], knots, trace=trace)
+        return cls(parent, bass, donor, bass_gain, knots, trace=trace)
 
     def __init__(self, parent, bass, donor, bass_gain, knots, *, trace=None):
         self.parent, self.bass, self.donor = (_Branch(s) for s in (parent, bass, donor))

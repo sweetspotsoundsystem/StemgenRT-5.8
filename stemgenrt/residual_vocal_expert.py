@@ -93,11 +93,11 @@ def step(p, tracks, base, students, optimizers, address, seen):
                 base_waveforms_sha256=parent_sha, arms=reports)
 
 
-def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert"):
+def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert", learning_rate=LR):
     if arm not in recipe.arms or sha(path) != digest:
         raise ValueError("Changed trained vocal expert checkpoint or arm")
     payload = paired.validated_payload(torch.load(path, map_location="cpu", weights_only=True),
-                                       recipe=recipe, learning_rate=LR)
+                                       recipe=recipe, learning_rate=learning_rate)
     hashes = {k: checkpoint.state_sha256(m.state_dict()) for k, m in peers.items()}
     if (payload["step"] != STEPS or payload["steps"] != STEPS or len(payload["rng"]["cuda"]) != 1
             or any(x["training_device"] != "cuda:0" for x in payload["history"])
