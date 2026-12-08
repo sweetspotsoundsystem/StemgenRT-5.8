@@ -108,6 +108,13 @@ def main():
         if arm not in bounded.ARMS:cli.error("Select along_correction or nearest_waveform")
         load=lambda:(teacher_gain(p,"cuda"),bounded.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm].item())
         render=lambda peers,w,weights:bounded.render(peers,w,"cuda",weights[0],arm,weights[1])
+    elif p["schema"]=="stereo-vocal-correction-gain-v1":
+        from . import stereo_vocal_correction_gain as stereo, vocal_correction_shrinkage as shrink
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "mid_side"
+        if arm not in stereo.ARMS:cli.error("Select tied or mid_side stereo gain")
+        load=lambda:(teacher_gain(p,"cuda"),stereo.load(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256)[arm])
+        render=lambda peers,w,x:stereo.render(peers,w,"cuda",x[0],shrink.source(stereo.previous(p),peers),x[1])
     elif p["schema"]=="parallel-vocal-regret-training-v1":
         from . import parallel_vocal_regret as trained, parallel_residual_vocals as early
         from .bandwise_drum_blend import teacher_gain

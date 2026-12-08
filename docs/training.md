@@ -1006,3 +1006,9 @@ The C++ host in `examples/native_independent/conditioned_workers.cpp` runs the t
 Use the `fit` and `replay` stages for checkpointing and exact second-step recovery. The `score` and `report` stages run complete-song comparisons. The `export` stage emits either trained vocal graph. `streaming_session` checks the plan, checkpoint, graph hashes and original projected donor before opening the same two-stage host. `stemgenrt.drum_conditioned_render` renders the learned early schedule from a stereo recording.
 
 The conditional confirmation in `stemgenrt.parallel_regret_catalogues` uses each continuation that passes the 40-artist comparison. It evaluates complete songs and six source interventions on the prospective 96 commercial vocal artists and on the three earlier catalogues. It reports paired uncertainty against the original parallel, serial and established callers.
+
+### Calibrate the stereo vocal correction
+
+The parallel vocal expert produces a bounded correction on each 128-sample hop. The stereo calibration gives separate gains to its mid and side components. A second projection enforces the isolated-vocal and muted-vocal limits on the emitted stereo waveform. The tied control uses one gain for both components. Both models use the same trained donor and five calls as the fixed 0.75 caller.
+
+The `fit` stage of `python -m stemgenrt.stereo_vocal_gain_training` evaluates all 81 pairs on CUDA using six disjoint excerpts per training artist. It selects a pair and a tied control using equal-corpus Other improvement subject to vocal and intervention constraints. The `replay` stage checks the first physical render and recovers both selected gains. Use `score` and `report` for full-song comparisons. `stemgenrt.drum_conditioned_render` accepts the resulting `stereo.pt` and either fitted arm. `StereoGainSession.from_calibration` runs the same gains and checks the original ONNX graphs for two-hop streaming.
