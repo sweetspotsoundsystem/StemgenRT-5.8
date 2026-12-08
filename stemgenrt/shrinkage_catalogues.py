@@ -76,10 +76,10 @@ def criteria(table, fixed):
                 drums_bass_exact=all(table[k]["mean"]==0 for k in ("drums","bass")), per_hop_bounds=True)
 
 
-def summarize(p,digest,out,arms,pairs):
+def summarize(p,digest,out,arms,pairs,*,labels=PANELS):
     """Authenticate each catalogue recording and aggregate paired whole-artist statistics."""
     panels,coverage,files,tails={},{},{},{}
-    for label in PANELS:
+    for label in labels:
         spec=p["assessments"][label];docs=[]
         for i,item in enumerate(spec["songs"]):
             f=out/label/f"{i:03}.json";row=read(f)
