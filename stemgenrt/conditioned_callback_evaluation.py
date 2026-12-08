@@ -21,8 +21,8 @@ WARM=128
 HOPS=2048
 
 
-def order(epoch):
-    options=[(mode,width) for width in WIDTHS for mode in MODES]
+def order(epoch,modes=MODES):
+    options=[(mode,width) for width in WIDTHS for mode in modes]
     shift=(4*epoch)%len(options)
     ordered=options[shift:]+options[:shift]
     return ordered if epoch%2==0 else ordered[::-1]
@@ -80,7 +80,11 @@ def host_load():
     return dict(load_average=os.getloadavg(),cpu_pressure=pressure.read_text().strip() if pressure.exists() else None)
 
 
-def timing(p,digest,out):
+def timing_arguments(p,out,mode,audio,frames,pending,width):
+    return native.arguments(p,out,"timing",mode,audio,frames,pending)+[str(WARM),str(HOPS),str(width)]
+
+
+def timing(p,digest,out,*,modes=MODES,arguments=timing_arguments):
     folder=out/"timings";folder.mkdir(exist_ok=True)
     tracks=systems(p,"cpu")[0];frames=(WARM+HOPS)*128
     with tempfile.TemporaryDirectory(dir=out,prefix="callback-raw-") as tmp:
@@ -92,28 +96,28 @@ def timing(p,digest,out):
                 h.seek(item["offset"]);wave=h.read(frames,dtype="float32",always_2d=True)
             if wave.shape!=(frames,2):raise ValueError("Real native callback recording is too short")
             np.ascontiguousarray(wave.T).tofile(audio)
-            for mode,width in order(epoch):
+            for mode,width in order(epoch,modes):
                 allowed(p);dest=folder/f"{epoch}-{mode}-{width}.csv";meta=dest.with_suffix(".json")
                 if meta.exists():
                     old=read(meta)
                     if old["plan_sha256"]!=digest or sha(dest)!=old["csv_sha256"]:raise ValueError("Changed completed callback round")
                     continue
                 pending=work/"trace.csv";before=host_load()
-                cmd=native.arguments(p,out,"timing",mode,audio,frames,pending)+[str(WARM),str(HOPS),str(width)]
+                cmd=arguments(p,out,mode,audio,frames,pending,width)
                 subprocess.run(cmd,check=True);after=host_load();trace(pending,width);os.replace(pending,dest)
                 save(meta,dict(plan_sha256=digest,round=epoch,mode=mode,block_hops=width,clip=item["id"],input_sha256=sha(audio),cpu_ids=p["cores"],
                     csv_sha256=sha(dest),before=before,after=after))
                 print("callback",epoch+1,mode,width*128,flush=True)
 
 
-def report(p,digest,out):
+def report(p,digest,out,*,schedules=MODES,delays=native.DELAYS):
     files={};modes={};parities={}
     for i,item in enumerate(p["clips"]):
         f=out/"parity"/f"{i:02}.json";d=read(f)
         if d["item"]!=item or d["plan_sha256"]!=digest:raise ValueError("Missing callback parity clip")
         files["parity/"+f.name]=sha(f)
         for key,entry in d["checks"].items():parities.setdefault(key,[]).append(entry)
-    for mode in MODES:
+    for mode in schedules:
         modes[mode]={}
         for width in WIDTHS:
             rows=[]
@@ -122,9 +126,9 @@ def report(p,digest,out):
                 if meta["plan_sha256"]!=digest or sha(f)!=meta["csv_sha256"]:raise ValueError("Incomplete callback measurement")
                 files["timings/"+f.name]=sha(f);rows.append(trace(f,width))
             summary=describe(rows,width);checks=parities[f"{mode}-{width}"]
-            exact=len(checks)==len(p["clips"]) and all(r["reset_exact"] and r["exact_residual"] and r["alignment_samples"]==native.DELAYS[mode]*128 for r in checks)
+            exact=len(checks)==len(p["clips"]) and all(r["reset_exact"] and r["exact_residual"] and r["alignment_samples"]==delays[mode]*128 for r in checks)
             summary.update(parity=exact,local_p99_pass=exact and summary["pooled_and_rounds_within_deadline"],zero_misses=summary["completion"]["misses"]==0,
-                    hop_samples=128,callback_samples=width*128,graph_alignment_samples=native.DELAYS[mode]*128)
+                    hop_samples=128,callback_samples=width*128,graph_alignment_samples=delays[mode]*128)
             modes[mode][str(width*128)]=summary
     save(out/"result.json",dict(plan_sha256=digest,modes=modes,files=files,rounds=ROUNDS,measured_hops_per_mode_size=ROUNDS*HOPS,build_sha256=sha(out/"native-build.json"),
             cpu=p["cpu_name"],cpu_ids=p["cores"],target_mac=False,physical_daw=False,optimizer_updates=0))
