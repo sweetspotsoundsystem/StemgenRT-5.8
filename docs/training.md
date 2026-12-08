@@ -1064,3 +1064,9 @@ Run `python -m stemgenrt.commercial_remix_domain_training` with `--plan`, `--sha
 The `commercial-domain-catalogues-v1` assessment follows qualification on the separately reserved 64 commercial artists and the studio guard panel. It compares the commercial training arm, exact studio replay, jointly trained incumbent and original parallel model on five artist panels. These contain 519 artists outside the commercial training and first evaluation split.
 
 Run `python -m stemgenrt.commercial_domain_catalogues score` with the registered plan, SHA-256, output directory and each of the five panel names used by the layer-specific catalogue evaluation. The `report` stage verifies native bounds and frozen outputs and calculates the paired commercial replication and external studio criteria.
+
+## Vocal recurrent and mask parameter transplants
+
+The `factorial-vocal-transplant-v1` experiment crosses the final vocal GRUs from the recurrent-only and jointly trained checkpoints with the original and jointly trained masks. Its two new models, `recurrent_with_joint_mask` and `joint_with_original_mask`, share the original five-call architecture. The endpoints are available as `recurrent_only`, `joint` and `original`. The public training recipes for their source weights are `stemgenrt.remix_vocal_layer_training` and `stemgenrt.accompaniment_invariant_vocals`.
+
+Run `python -m stemgenrt.factorial_vocal_transplant` with the registered `--plan`, `--sha256` and `--output`. The `prepare` and `replay` stages assemble the specified weights on CUDA and require their exact reconstruction. The `score` and `report` stages compare the five models on 64 commercial artists. The report measures the paired interaction between recurrent and mask choices on each artist. Export takes `--arm` and `--onnx`, and the public WAV renderer accepts the same five names.
