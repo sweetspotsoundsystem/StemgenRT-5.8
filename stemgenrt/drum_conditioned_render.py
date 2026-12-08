@@ -108,6 +108,14 @@ def main():
         if arm not in bounded.ARMS:cli.error("Select along_correction or nearest_waveform")
         load=lambda:(teacher_gain(p,"cuda"),bounded.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm].item())
         render=lambda peers,w,weights:bounded.render(peers,w,"cuda",weights[0],arm,weights[1])
+    elif p["schema"]=="vocal-guide-cancellation-v1":
+        from . import vocal_guide_cancellation as guided, parallel_residual_vocals as early, vocal_correction_shrinkage as shrink
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or "guide_response"
+        if arm not in guided.ARMS:cli.error("Select direct_guide or guide_response")
+        old=guided.previous(p)
+        load=lambda:(teacher_gain(p,"cuda"),early.load_settings(old,a.checkpoint,a.checkpoint_sha256,"cuda"))
+        render=lambda peers,w,x:guided.render(peers,w,"cuda",x[0],shrink.source(old,peers),x[1],arm)
     elif p["schema"]=="stereo-vocal-correction-gain-v1":
         from . import stereo_vocal_correction_gain as stereo, vocal_correction_shrinkage as shrink
         from .bandwise_drum_blend import teacher_gain

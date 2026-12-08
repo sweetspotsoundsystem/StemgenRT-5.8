@@ -97,6 +97,7 @@ class ParallelSession:
     """Own three ONNX sessions and emit physical hop t after receiving hop t+2."""
     graph_alignment_samples = 2 * HOP
     flush_hops = 2
+    worker_count = 2
 
     @classmethod
     def from_plan(cls, plan_path, plan_sha256, *, trace=None):
@@ -137,7 +138,7 @@ class ParallelSession:
         self.parent, self.bass, self.donor = (_Branch(s) for s in (parent, bass, donor))
         self.bass_gain, self.knots, self.trace = bass_gain, knots, trace
         self.fade = (.5-.5*np.cos(np.arange(HOP)*np.pi/(HOP-1))).astype(np.float32)
-        self.workers = ThreadPoolExecutor(max_workers=2)
+        self.workers = ThreadPoolExecutor(max_workers=self.worker_count)
         self.reset()
 
     def __enter__(self):
@@ -173,6 +174,12 @@ class ParallelSession:
         self.trace(name, start, perf_counter_ns())
         return result
 
+    def submit_vocals(self, early, voice):
+        return (self.workers.submit(self._call, "vocals", self.donor, early),)
+
+    def vocal_residual(self, estimates, voice):
+        return estimates[0]
+
     def vocal_output(self, mix, voice, extra):
         fraction, self.history = shrink.activity(mix, voice, self.history)
         return correction(mix, voice, extra, fraction, self.knots)
@@ -192,9 +199,10 @@ class ParallelSession:
         current[..., length:] = 0
         drums, first, voice, early = (current[:, i] for i in range(4))
         bass_task = self.workers.submit(self._call, "bass", self.bass, mix-drums)
-        vocal_task = self.workers.submit(self._call, "vocals", self.donor, early)
+        vocal_tasks = self.submit_vocals(early, voice)
         next_pending = (mix, drums, first, voice, self._envelope(mix, first), length)
-        second, extra = bass_task.result()[:, 0], vocal_task.result()[:, 0]
+        second = bass_task.result()[:, 0]
+        estimates = tuple(task.result()[:, 0] for task in vocal_tasks)
         delayed, self.pending = self.pending, next_pending
         if delayed is None:
             return result
@@ -202,6 +210,7 @@ class ParallelSession:
         if n:
             trimmed = slice(0, n)
             refined = b[..., trimmed] + self.bass_gain*(gate[trimmed]*(second[..., trimmed]-b[..., trimmed]))
+            extra = self.vocal_residual(estimates, v)
             mt, vt, xt = (torch.from_numpy(x[..., trimmed]) for x in (m, v, extra))
             predicted = self.vocal_output(mt, vt, xt).numpy()
             result[:, 0, :, trimmed] = d[..., trimmed]
