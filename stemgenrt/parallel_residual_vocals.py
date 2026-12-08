@@ -173,6 +173,10 @@ class ParallelSession:
         self.trace(name, start, perf_counter_ns())
         return result
 
+    def vocal_output(self, mix, voice, extra):
+        fraction, self.history = shrink.activity(mix, voice, self.history)
+        return correction(mix, voice, extra, fraction, self.knots)
+
     def step(self, chunk, valid=HOP):
         if chunk.shape != (1, 2, HOP) or chunk.dtype != np.float32 or type(valid) is not int or not 0 <= valid <= HOP:
             raise ValueError("Expected a stereo float32 hop with a valid sample count")
@@ -199,8 +203,7 @@ class ParallelSession:
             trimmed = slice(0, n)
             refined = b[..., trimmed] + self.bass_gain*(gate[trimmed]*(second[..., trimmed]-b[..., trimmed]))
             mt, vt, xt = (torch.from_numpy(x[..., trimmed]) for x in (m, v, extra))
-            frac, self.history = shrink.activity(mt, vt, self.history)
-            predicted = correction(mt, vt, xt, frac, self.knots).numpy()
+            predicted = self.vocal_output(mt, vt, xt).numpy()
             result[:, 0, :, trimmed] = d[..., trimmed]
             result[:, 1, :, trimmed] = refined
             result[:, 2, :, trimmed] = predicted
