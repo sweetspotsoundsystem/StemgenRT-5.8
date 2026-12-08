@@ -62,7 +62,7 @@ def criteria(panels,arm):
     return checks,positive
 
 
-def main(*,schema=SCHEMA,method=trained,qualification=criteria):
+def main(*,schema=SCHEMA,method=trained,qualification=criteria,references=("serial","parallel"),authenticate=source,models_for=selection):
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("stage",choices=("score","report"));ap.add_argument("--panel",choices=PANELS)
     ap.add_argument("--plan",type=Path,required=True);ap.add_argument("--output",type=Path,required=True);ap.add_argument("--sha256",required=True)
@@ -70,12 +70,12 @@ def main(*,schema=SCHEMA,method=trained,qualification=criteria):
     if (sha(a.plan)!=a.sha256 or p["schema"]!=schema or p["score_device"]!="cuda" or p["optimizer_updates"]!=0
             or (a.stage=="score")!=(a.panel is not None) or any(sha(f)!=v for f,v in (p["source_bindings"]|p["input_bindings"]).items())):
         raise ValueError("Changed held artist panel, source, or score stage")
-    allowed(p);source(p,method=method);a.output.mkdir(parents=True,exist_ok=True)
+    allowed(p);authenticate(p,method=method);a.output.mkdir(parents=True,exist_ok=True)
     if a.stage=="report":
         scored=p.get("score_arms",p["candidates"])
-        arms=("serial","parallel",*scored)
-        pairs=[(arm,base) for arm in arms for base in ("teacher","parent")]+[("parallel","serial"),("teacher","parent")]
-        pairs.extend((arm,base) for arm in scored for base in ("parallel","serial"))
+        arms=(*references,*scored)
+        pairs=[(arm,base) for arm in arms for base in ("teacher","parent")]+[(references[1],references[0]),("teacher","parent")]
+        pairs.extend((arm,base) for arm in scored for base in references)
         if len(scored)==2:pairs.append((scored[1],scored[0]))
         panels,coverage,files,tails=catalog.summarize(p,a.sha256,a.output,arms,pairs,labels=PANELS)
         checks,counts={},{}
@@ -90,7 +90,7 @@ def main(*,schema=SCHEMA,method=trained,qualification=criteria):
     configure(p["seed"],"cuda")
     if runtime("cuda")!=p["training_runtime"]:raise ValueError("Changed CUDA scoring runtime")
     device=torch.device("cuda:0");peers=fader_null.peer_models(systems(p,"cuda"))
-    models,knots=selection(p,peers,device,method=method)
+    models,knots=models_for(p,peers,device,method=method)
     def evaluate(m,t,s):
         return trained.measured(peers,m,t,s,device,p["teacher_gain"],models,knots)
     catalog.score_panel(p,a.sha256,a.output,a.panel,device,evaluate)
