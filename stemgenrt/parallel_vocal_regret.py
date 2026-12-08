@@ -4,6 +4,7 @@ from functools import partial
 import math
 from pathlib import Path
 import random
+import sys
 from types import SimpleNamespace
 
 import torch
@@ -69,12 +70,12 @@ def disjoint_schedule(projected_plan, bands, shrinkage, tracks, seed, *, steps=S
     return schedule
 
 
-def previous(p):
+def previous(p, *, schema=RECIPE.schema):
     ref = p["early_source"]
     if sha(ref["plan"]) != ref["plan_sha256"]:
         raise ValueError("Changed early vocal reference plan")
     old = read(ref["plan"])
-    if (p["schema"] != RECIPE.schema or old["schema"] != early.SCHEMA
+    if (p["schema"] != schema or old["schema"] != early.SCHEMA
             or any(p[k] != old[k] for k in ("teacher","peers","projected_reference","shrinkage","teacher_gain","correction_gain"))):
         raise ValueError("The continued vocal arm must share all established sources")
     return old
@@ -161,9 +162,10 @@ def step(p, tracks, base, students, opts, address, seen, *, incumbent):
                 incumbent_sha256=checkpoint.state_sha256({"early_input":early_input,"incumbent_vocal":ref}),arms=rows)
 
 
-def deploy(p, peers, path, digest, arm):
-    original = start_donor(p,peers)
-    models = expert.deploy(peers,path,digest,arm,recipe=RECIPE,origin_key=ORIGIN,learning_rate=LR)
+def deploy(p, peers, path, digest, arm, *, method=None):
+    method = sys.modules[__name__] if method is None else method
+    original = shrink.source(method.previous(p),peers)
+    models = expert.deploy(peers,path,digest,arm,recipe=method.RECIPE,origin_key=method.ORIGIN,learning_rate=method.LR,parameter_selector=method.parameters)
     payload = torch.load(path,map_location="cpu",weights_only=True)
     if (payload["plan_sha256"] != p["active_digest"] or [v["address"] for v in payload["history"]] != p["schedule"]
             or any(v["source_checkpoint_sha256"] != p["projected_reference"]["checkpoint_sha256"] for v in payload["history"])
@@ -172,7 +174,7 @@ def deploy(p, peers, path, digest, arm):
     child = models["vocals"]
     count = original.provenance["training_updates"]
     child.provenance.update(parent_training_updates=count,training_updates=count+STEPS)
-    child.provenance[ORIGIN].update(earlier_projected_checkpoint_sha256=p["projected_reference"]["checkpoint_sha256"],post_gain=.75)
+    child.provenance[method.ORIGIN].update(earlier_projected_checkpoint_sha256=p["projected_reference"]["checkpoint_sha256"],post_gain=.75)
     return models
 
 
@@ -187,9 +189,10 @@ def train(p,digest,out,children,*,replay):
     fader_training.fit(p,digest,out,children,STEPS,replay=replay,protocol=protocol,initial_heads=heads)
 
 
-def donors(p,digest,peers,path,signature):
-    raw = {a:deploy(p|{"active_digest":digest},peers,path,signature,a)["vocals"] for a in RECIPE.arms}
-    inc = start_donor(p,peers)
+def donors(p,digest,peers,path,signature,*,method=None):
+    method = sys.modules[__name__] if method is None else method
+    raw = {a:method.deploy(p|{"active_digest":digest},peers,path,signature,a)["vocals"] for a in method.RECIPE.arms}
+    inc = shrink.source(method.previous(p),peers)
     return {"serial":("serial",inc),"parallel":("parallel",inc),**{a:("parallel",v) for a,v in raw.items()}}
 
 
@@ -201,26 +204,27 @@ def measured(peers,mix,truth,start,device,gain,models,knots):
     return rows
 
 
-def assess(p,digest,out,children,label):
+def assess(p,digest,out,children,label,*,method=None):
+    method = sys.modules[__name__] if method is None else method
     peers = fader_null.peer_models(children)
     device = next(peers.parameters()).device
     end = read(out/"endpoint.json")
-    models = donors(p,digest,peers,out/"paired.pt",end["checkpoint_sha256"])
+    models = donors(p,digest,peers,out/"paired.pt",end["checkpoint_sha256"],method=method)
     ref = p["shrinkage"]
-    knots = early.load_settings(previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
+    knots = early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
     scoring.score_panel(p,digest,out,children,label,device,
                         lambda m,t,s:measured(peers,m,t,s,device,p["teacher_gain"],models,knots),
                         interventions=study.views,kinds=study.KINDS)
 
 
-def report(p,digest,out):
-    arms = ("serial","parallel",*RECIPE.arms)
+def report(p,digest,out,*,recipe=RECIPE,matched_improvement=None):
+    arms = ("serial","parallel",*recipe.arms)
     pairs = [(a,b) for a in arms for b in ("teacher","parent")]
-    pairs.extend((a,b) for a in RECIPE.arms for b in ("parallel","serial"))
-    pairs.extend([("tail_regret","mean_regret"),("parallel","serial"),("teacher","parent")])
+    pairs.extend((a,b) for a in recipe.arms for b in ("parallel","serial"))
+    pairs.extend([(recipe.arms[1],recipe.arms[0]),("parallel","serial"),("teacher","parent")])
     panels,files,coverage,cert = study.summarize_results(p,digest,out,arms,pairs)
     criteria = {}
-    for a in RECIPE.arms:
+    for a in recipe.arms:
         matched = panels["transfer"][a+"_vs_parallel"]
         base = panels["transfer"][a+"_vs_teacher"]
         dev = panels["development"][a+"_vs_parallel"]["four_stems"]["mean"]
@@ -232,27 +236,33 @@ def report(p,digest,out):
                            established=ge(base,"other",.040) and ge(base,"vocals",.005),
                            development=dev is not None and dev>=0,interventions=all(ge(matched,k,-.05) for k in study.KINDS[1:]),
                            frozen_stems=all(matched[k]["mean"]==0 for k in ("drums","bass")),per_hop_bounds=True)
+    if matched_improvement is not None:
+        a,b=recipe.arms[1],recipe.arms[0]
+        value=panels["transfer"][a+"_vs_"+b]["four_stems"]["mean"]
+        criteria[a]["matched_supervision"]=value is not None and value>=matched_improvement
     passed = {a:all(v.values()) for a,v in criteria.items()}
     save(out/"result.json",dict(plan_sha256=digest,endpoint_sha256=sha(out/"endpoint.json"),fit_device="cuda:0",panels=panels,files=files,
                                coverage=coverage,certificates=cert,criteria=criteria,qualified_arms=passed,qualifies=any(passed.values())))
     print("Matched regret continuation",passed,flush=True)
 
-def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None):
-    if sha(plan_path)!=plan_sha or sha(path)!=digest or arm not in RECIPE.arms:
+def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None,method=None):
+    method = sys.modules[__name__] if method is None else method
+    if sha(plan_path)!=plan_sha or sha(path)!=digest or arm not in method.RECIPE.arms:
         raise ValueError("Changed vocal continuation plan, arm or checkpoint")
     p=read(plan_path)
-    state=paired.validated_payload(torch.load(path,map_location="cpu",weights_only=True),plan_sha256=plan_sha,recipe=RECIPE,learning_rate=LR)
+    state=paired.validated_payload(torch.load(path,map_location="cpu",weights_only=True),plan_sha256=plan_sha,recipe=method.RECIPE,learning_rate=method.LR)
     if state["step"]!=STEPS or state["parents"]!=p["peers"] or [v["address"] for v in state["history"]]!=p["schedule"]:
         raise ValueError("Unexpected learned vocal continuation cursor")
-    old=previous(p);ref=p["shrinkage"]
+    old=method.previous(p);ref=p["shrinkage"]
     knots=early.load_settings(old,ref["checkpoint"],ref["checkpoint_sha256"],"cpu")
     graphs=old["parallel_graphs"]|{"donor":{"path":str(graph),"sha256":graph_sha}}
     origin=dict(arm=arm,plan_sha256=plan_sha,checkpoint_sha256=digest,steps=STEPS,
                 earlier_projected_checkpoint_sha256=p["projected_reference"]["checkpoint_sha256"],post_gain=.75)
-    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,ORIGIN,origin,trace=trace)
+    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,method.ORIGIN,origin,trace=trace)
 
 
-def main():
+def main(method=None):
+    method = sys.modules[__name__] if method is None else method
     import argparse
     import os
     from .bandwise_drum_blend import teacher_gain
@@ -263,23 +273,23 @@ def main():
     ap.add_argument("stage",choices=("fit","replay","score","report","export"))
     for k in ("plan","output"):ap.add_argument("--"+k,required=True,type=Path)
     ap.add_argument("--sha256",required=True);ap.add_argument("--panel",choices=("transfer","development"))
-    ap.add_argument("--arm",choices=RECIPE.arms);ap.add_argument("--onnx",type=Path)
+    ap.add_argument("--arm",choices=method.RECIPE.arms);ap.add_argument("--onnx",type=Path)
     a=ap.parse_args();p=read(a.plan)
-    if (sha(a.plan)!=a.sha256 or p["schema"]!=RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=LR or p["steps"]!=STEPS
+    if (sha(a.plan)!=a.sha256 or p["schema"]!=method.RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=method.LR or p["steps"]!=STEPS
             or len(p["schedule"])!=STEPS or p["schedule"]!=read(p["addresses"]["path"])["schedule"] or (p["warmup_samples"],p["train_scored_samples"])!=(88064,65536)
             or (a.panel is not None)!=(a.stage=="score") or (a.arm is not None)!=(a.stage=="export") or (a.onnx is not None)!=(a.stage=="export")
             or any(sha(f)!=v for f,v in (p["source_bindings"]|p["input_bindings"]).items())):
         raise ValueError("Changed continued vocal objective, addresses, runtime or stage")
-    allowed(p);previous(p);a.output.mkdir(parents=True,exist_ok=True)
+    allowed(p);method.previous(p);a.output.mkdir(parents=True,exist_ok=True)
     if a.stage=="report":
         end=read(a.output/"endpoint.json")
         if end["plan_sha256"]!=a.sha256 or end["checkpoint_sha256"]!=sha(a.output/"paired.pt") or end["steps"]!=STEPS:
             raise ValueError("Changed trained vocal endpoint")
-        report(p,a.sha256,a.output);return
+        method.report(p,a.sha256,a.output);return
     if a.stage=="export":
         from .band_export import export_fp32
         peers=fader_null.peer_models(systems(p,"cpu"));end=read(a.output/"endpoint.json")
-        child=deploy(p|{"active_digest":a.sha256},peers,a.output/"paired.pt",end["checkpoint_sha256"],a.arm)["vocals"]
+        child=method.deploy(p|{"active_digest":a.sha256},peers,a.output/"paired.pt",end["checkpoint_sha256"],a.arm)["vocals"]
         meta=export_fp32(child,a.onnx);save(a.onnx.with_suffix(".json"),meta);return
     if os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"] or not torch.cuda.is_available() or torch.cuda.device_count()!=1:
         raise RuntimeError("The registered vocal-training GPU is unavailable")
@@ -288,8 +298,8 @@ def main():
         raise RuntimeError("The original physical training runtime or Bass source differs")
     children=systems(p,"cuda")
     if a.stage=="score":
-        assess(p,a.sha256,a.output,children,a.panel);return
-    with record_lock(a.output/"fit.lock"):train(p,a.sha256,a.output,children,replay=a.stage=="replay")
+        method.assess(p,a.sha256,a.output,children,a.panel);return
+    with record_lock(a.output/"fit.lock"):method.train(p,a.sha256,a.output,children,replay=a.stage=="replay")
 
 
 if __name__=="__main__":main()

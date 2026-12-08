@@ -123,11 +123,15 @@ def main():
         if arm not in stereo.ARMS:cli.error("Select tied or mid_side stereo gain")
         load=lambda:(teacher_gain(p,"cuda"),stereo.load(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256)[arm])
         render=lambda peers,w,x:stereo.render(peers,w,"cuda",x[0],shrink.source(stereo.previous(p),peers),x[1])
-    elif p["schema"]=="parallel-vocal-regret-training-v1":
-        from . import parallel_vocal_regret as trained, parallel_residual_vocals as early
+    elif p["schema"] in ("parallel-vocal-regret-training-v1","accompaniment-invariant-vocals-v1"):
+        from . import parallel_residual_vocals as early
+        if p["schema"]=="accompaniment-invariant-vocals-v1":
+            from . import accompaniment_invariant_vocals as trained
+        else:
+            from . import parallel_vocal_regret as trained
         from .bandwise_drum_blend import teacher_gain
-        arm=a.arm or "tail_regret"
-        if arm not in trained.RECIPE.arms:cli.error("Select mean_regret or tail_regret")
+        arm=a.arm or trained.RECIPE.arms[1]
+        if arm not in trained.RECIPE.arms:cli.error("Select "+" or ".join(trained.RECIPE.arms))
         ref=p["shrinkage"]
         load=lambda:(teacher_gain(p,"cuda"),early.load_settings(trained.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],"cuda"))
         def render(peers,w,weights):

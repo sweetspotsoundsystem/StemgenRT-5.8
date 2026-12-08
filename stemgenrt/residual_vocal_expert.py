@@ -93,7 +93,7 @@ def step(p, tracks, base, students, optimizers, address, seen):
                 base_waveforms_sha256=parent_sha, arms=reports)
 
 
-def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert", learning_rate=LR):
+def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert", learning_rate=LR, parameter_selector=parameters):
     if arm not in recipe.arms or sha(path) != digest:
         raise ValueError("Changed trained vocal expert checkpoint or arm")
     payload = paired.validated_payload(torch.load(path, map_location="cpu", weights_only=True),
@@ -104,7 +104,7 @@ def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_voca
             or payload["base_state_sha256"] != checkpoint.state_sha256(peers.state_dict()) or payload["parents"] != hashes):
         raise ValueError("Incomplete vocal expert fit or different native parents")
     adapted = copy.deepcopy(peers).eval().requires_grad_(False)
-    paired.apply_heads(adapted, payload["arms"][arm]["parameters"], parameters=parameters)
+    paired.apply_heads(adapted, payload["arms"][arm]["parameters"], parameters=parameter_selector)
     vocal = adapted["vocals"]
     previous = vocal.provenance["training_updates"]
     vocal.provenance.update(parent_training_updates=previous, training_updates=previous+STEPS)
