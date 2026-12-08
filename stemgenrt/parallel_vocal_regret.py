@@ -272,7 +272,7 @@ def main(method=None):
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("stage",choices=("fit","replay","score","report","export"))
     for k in ("plan","output"):ap.add_argument("--"+k,required=True,type=Path)
-    ap.add_argument("--sha256",required=True);ap.add_argument("--panel",choices=("transfer","development"))
+    ap.add_argument("--sha256",required=True);ap.add_argument("--panel",choices=getattr(method,"SCORE_PANELS",("transfer","development")))
     ap.add_argument("--arm",choices=method.RECIPE.arms);ap.add_argument("--onnx",type=Path)
     a=ap.parse_args();p=read(a.plan)
     if (sha(a.plan)!=a.sha256 or p["schema"]!=method.RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=method.LR or p["steps"]!=STEPS

@@ -79,16 +79,17 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent):
                 views=views,arms=arms)
 
 
-def deploy(p,peers,path,digest,arm):
-    origin=starting(p,peers);raw=torch.load(path,map_location="cpu",weights_only=True)
-    model=expert.deploy(peers,path,digest,arm,recipe=RECIPE,origin_key=ORIGIN,learning_rate=LR,parameter_selector=parameters)
+def deploy(p,peers,path,digest,arm,*,method=None):
+    method=sys.modules[__name__] if method is None else method
+    origin=starting(p,peers,schema=method.RECIPE.schema);raw=torch.load(path,map_location="cpu",weights_only=True)
+    model=expert.deploy(peers,path,digest,arm,recipe=method.RECIPE,origin_key=method.ORIGIN,learning_rate=method.LR,parameter_selector=method.parameters)
     if (raw["plan_sha256"]!=p["active_digest"] or [v["address"] for v in raw["history"]]!=p["schedule"]
             or any(v["source_checkpoint_sha256"]!=p["continued_source"]["checkpoint_sha256"] for v in raw["history"])
             or any(q["incumbent_peak_difference"]!=0 for q in raw["history"][0]["arms"].values())):
         raise ValueError("Changed continuation checkpoint, schedule or initial playback")
     child=model["vocals"]
     count=origin.provenance["training_updates"];child.provenance.update(parent_training_updates=count,training_updates=count+STEPS)
-    child.provenance[ORIGIN].update(previous_checkpoint_sha256=p["continued_source"]["checkpoint_sha256"],previous_arm=p["continued_source"]["arm"],post_gain=.75)
+    child.provenance[method.ORIGIN].update(previous_checkpoint_sha256=p["continued_source"]["checkpoint_sha256"],previous_arm=p["continued_source"]["arm"],post_gain=.75)
     return model
 
 
@@ -142,10 +143,11 @@ def report(p,digest,out,*,method=None):
     print(method.RECIPE.schema,passed,flush=True)
 
 
-def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None):
-    if sha(plan_path)!=plan_sha or sha(path)!=digest or arm not in RECIPE.arms:raise ValueError("Changed native remix continuation")
-    p=read(plan_path);old=previous(p);ref=p["shrinkage"]
-    state=paired.validated_payload(torch.load(path,map_location="cpu",weights_only=True),plan_sha256=plan_sha,recipe=RECIPE,learning_rate=LR)
+def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None,method=None):
+    method=sys.modules[__name__] if method is None else method
+    if sha(plan_path)!=plan_sha or sha(path)!=digest or arm not in method.RECIPE.arms:raise ValueError("Changed native remix continuation")
+    p=read(plan_path);old=method.previous(p);ref=p["shrinkage"]
+    state=paired.validated_payload(torch.load(path,map_location="cpu",weights_only=True),plan_sha256=plan_sha,recipe=method.RECIPE,learning_rate=method.LR)
     if (state["step"]!=STEPS or state["parents"]!=p["peers"] or [v["address"] for v in state["history"]]!=p["schedule"]
             or any(v["source_checkpoint_sha256"]!=p["continued_source"]["checkpoint_sha256"] for v in state["history"])):
         raise ValueError("Unexpected native continuation cursor or donor")
@@ -153,7 +155,7 @@ def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace
     graphs=old["parallel_graphs"]|{"donor":{"path":str(graph),"sha256":graph_sha}}
     origin=dict(arm=arm,plan_sha256=plan_sha,checkpoint_sha256=digest,steps=STEPS,previous_checkpoint_sha256=p["continued_source"]["checkpoint_sha256"],
                 previous_arm=p["continued_source"]["arm"],post_gain=.75)
-    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,ORIGIN,origin,trace=trace)
+    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,method.ORIGIN,origin,trace=trace)
 
 
 if __name__=="__main__":trained.main(sys.modules[__name__])

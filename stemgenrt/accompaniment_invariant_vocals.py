@@ -108,14 +108,17 @@ def losses(mix,instruments,candidate,incumbent,voice,other,window=4096):
     return ordinary,delta
 
 
-def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None,gradient_filter=None):
+def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None,gradient_filter=None,audio_loader=None):
     allowed(p);device=next(base.parameters()).device
     if (device.type!="cuda" or p["fit_device"]!="cuda" or torch.cuda.device_count()!=1
             or os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"]):
         raise RuntimeError("Accompaniment training requires the registered GPU")
     def load(a):
-        track=tracks[a["id"]];check_track(track,a)
-        source=read_audio(track,a["offset"],p|{"scored_samples":p["train_scored_samples"]},seen)
+        if audio_loader is None:
+            track=tracks[a["id"]];check_track(track,a)
+            source=read_audio(track,a["offset"],p|{"scored_samples":p["train_scored_samples"]},seen)
+        else:
+            source=audio_loader(a)
         return {k:source[k].to(device) for k in ("mixture","vocals","other")}
     partner=address["partner"]
     if address["artist"]==partner["artist"] or address["root"]!=partner["root"]:
