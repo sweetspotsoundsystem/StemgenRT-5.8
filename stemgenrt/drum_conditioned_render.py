@@ -108,6 +108,15 @@ def main():
         if arm not in bounded.ARMS:cli.error("Select along_correction or nearest_waveform")
         load=lambda:(teacher_gain(p,"cuda"),bounded.load_weights(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256,"cuda")[arm].item())
         render=lambda peers,w,weights:bounded.render(peers,w,"cuda",weights[0],arm,weights[1])
+    elif p["schema"]=="factorial-vocal-transplant-v1":
+        from . import factorial_vocal_transplant as factorial, parallel_residual_vocals as early
+        from .bandwise_drum_blend import teacher_gain
+        arm=a.arm or factorial.CANDIDATES[0]
+        if arm not in factorial.ARMS:cli.error("Select a registered transplant or fitted endpoint")
+        load=lambda:(teacher_gain(p,"cuda"),factorial.settings(p,"cuda"))
+        def render(peers,w,x):
+            donor=factorial.load(p,a.plan_sha256,peers,a.checkpoint,a.checkpoint_sha256)[arm]
+            return early.render(peers,w,"cuda",x[0],donor,x[1],"parallel")
     elif p["schema"]=="prospective-remix-interpolation-v1":
         from . import prospective_remix_interpolation as midpoint, parallel_residual_vocals as early
         from .bandwise_drum_blend import teacher_gain
