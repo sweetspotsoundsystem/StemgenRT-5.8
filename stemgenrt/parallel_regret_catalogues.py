@@ -15,14 +15,14 @@ SCHEMA = "parallel-regret-catalogues-v1"
 PANELS = ("prospective","curated","additional","external")
 
 
-def source(p):
+def source(p,*,method=trained):
     ref = p["continuation"]
     if any(sha(ref[k]) != ref[k+"_sha256"] for k in ("plan","checkpoint","result","native")):
         raise ValueError("Changed trained vocal head, comparison or public streaming evidence")
     src = read(ref["plan"])
     result, native = read(ref["result"]), read(ref["native"])
-    candidates = [a for a in trained.RECIPE.arms if result["qualified_arms"][a]]
-    if (src["schema"] != trained.RECIPE.schema or not candidates or p["candidates"]!=candidates
+    candidates = [a for a in method.RECIPE.arms if result["qualified_arms"][a]]
+    if (src["schema"] != method.RECIPE.schema or not candidates or p["candidates"]!=candidates
             or ref["plan_sha256"]!=result["plan_sha256"] or ref["plan_sha256"]!=native["plan_sha256"]
             or native["preroll_samples"]!=256 or not native["exact_residual"]
             or any(src[k]!=p[k] for k in ("teacher","peers","early_source","shrinkage","training_runtime"))):
@@ -30,12 +30,12 @@ def source(p):
     return src
 
 
-def selection(p,peers,device):
-    src = source(p)
+def selection(p,peers,device,*,method=trained):
+    src = source(p,method=method)
     ref = p["continuation"]
-    models = trained.donors(src,ref["plan_sha256"],peers,ref["checkpoint"],ref["checkpoint_sha256"])
-    knots = early.load_settings(trained.previous(src),src["shrinkage"]["checkpoint"],src["shrinkage"]["checkpoint_sha256"],device)
-    return {k:models[k] for k in ("serial","parallel",*p["candidates"])},knots
+    models = trained.donors(src,ref["plan_sha256"],peers,ref["checkpoint"],ref["checkpoint_sha256"],method=method)
+    knots = early.load_settings(method.previous(src),src["shrinkage"]["checkpoint"],src["shrinkage"]["checkpoint_sha256"],device)
+    return {k:models[k] for k in ("serial","parallel",*p.get("score_arms",p["candidates"]))},knots
 
 
 def criteria(panels,arm):
@@ -62,24 +62,25 @@ def criteria(panels,arm):
     return checks,positive
 
 
-def main():
+def main(*,schema=SCHEMA,method=trained,qualification=criteria):
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("stage",choices=("score","report"));ap.add_argument("--panel",choices=PANELS)
     ap.add_argument("--plan",type=Path,required=True);ap.add_argument("--output",type=Path,required=True);ap.add_argument("--sha256",required=True)
     a=ap.parse_args();p=read(a.plan)
-    if (sha(a.plan)!=a.sha256 or p["schema"]!=SCHEMA or p["score_device"]!="cuda" or p["optimizer_updates"]!=0
+    if (sha(a.plan)!=a.sha256 or p["schema"]!=schema or p["score_device"]!="cuda" or p["optimizer_updates"]!=0
             or (a.stage=="score")!=(a.panel is not None) or any(sha(f)!=v for f,v in (p["source_bindings"]|p["input_bindings"]).items())):
         raise ValueError("Changed held artist panel, source, or score stage")
-    allowed(p);source(p);a.output.mkdir(parents=True,exist_ok=True)
+    allowed(p);source(p,method=method);a.output.mkdir(parents=True,exist_ok=True)
     if a.stage=="report":
-        arms=("serial","parallel",*p["candidates"])
+        scored=p.get("score_arms",p["candidates"])
+        arms=("serial","parallel",*scored)
         pairs=[(arm,base) for arm in arms for base in ("teacher","parent")]+[("parallel","serial"),("teacher","parent")]
-        pairs.extend((arm,base) for arm in p["candidates"] for base in ("parallel","serial"))
-        if len(p["candidates"])==2:pairs.append((p["candidates"][1],p["candidates"][0]))
+        pairs.extend((arm,base) for arm in scored for base in ("parallel","serial"))
+        if len(scored)==2:pairs.append((scored[1],scored[0]))
         panels,coverage,files,tails=catalog.summarize(p,a.sha256,a.output,arms,pairs,labels=PANELS)
         checks,counts={},{}
         for arm in p["candidates"]:
-            checks[arm],counts[arm]=criteria(panels,arm)
+            checks[arm],counts[arm]=qualification(panels,arm)
         confirmed={arm:counts[arm]>=2 and all(all(row.values()) for row in checks[arm].values()) for arm in p["candidates"]}
         save(a.output/"result.json",dict(plan_sha256=a.sha256,panels=panels,coverage=coverage,files=files,vocal_tails=tails,criteria=checks,
              earlier_catalogues_with_positive_four_stem_interval=counts,confirmed=confirmed,qualifies=any(confirmed.values())))
@@ -89,7 +90,7 @@ def main():
     configure(p["seed"],"cuda")
     if runtime("cuda")!=p["training_runtime"]:raise ValueError("Changed CUDA scoring runtime")
     device=torch.device("cuda:0");peers=fader_null.peer_models(systems(p,"cuda"))
-    models,knots=selection(p,peers,device)
+    models,knots=selection(p,peers,device,method=method)
     def evaluate(m,t,s):
         return trained.measured(peers,m,t,s,device,p["teacher_gain"],models,knots)
     catalog.score_panel(p,a.sha256,a.output,a.panel,device,evaluate)
