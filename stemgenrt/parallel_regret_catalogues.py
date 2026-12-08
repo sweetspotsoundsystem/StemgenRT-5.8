@@ -15,13 +15,14 @@ SCHEMA = "parallel-regret-catalogues-v1"
 PANELS = ("prospective","curated","additional","external")
 
 
-def source(p,*,method=trained):
+def source(p,*,method=trained,screened_arms=None):
     ref = p["continuation"]
     if any(sha(ref[k]) != ref[k+"_sha256"] for k in ("plan","checkpoint","result","native")):
         raise ValueError("Changed trained vocal head, comparison or public streaming evidence")
     src = read(ref["plan"])
     result, native = read(ref["result"]), read(ref["native"])
-    candidates = [a for a in method.RECIPE.arms if result["qualified_arms"][a]]
+    screened = method.RECIPE.arms if screened_arms is None else screened_arms
+    candidates = [a for a in screened if result["qualified_arms"][a]]
     if (src["schema"] != method.RECIPE.schema or not candidates or p["candidates"]!=candidates
             or ref["plan_sha256"]!=result["plan_sha256"] or ref["plan_sha256"]!=native["plan_sha256"]
             or native["preroll_samples"]!=256 or not native["exact_residual"]
