@@ -111,7 +111,7 @@ def donors(p,digest,peers,path,h,*,method=None):
 def assess(p,digest,out,children,label,*,method=None):
     method=sys.modules[__name__] if method is None else method
     peers=fader_null.peer_models(children);device=next(peers.parameters()).device;ref=p["shrinkage"]
-    models=donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"],method=method)
+    models=method.donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
     knots=early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
     scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots),
                         interventions=study.views,kinds=study.KINDS)

@@ -21,11 +21,11 @@ def source(plan, *, method=fitted):
 selection = partial(commercial.selection, method=fitted)
 
 
-def criteria(panels, arm):
-    tests, positive = commercial.criteria(panels, arm, method=fitted, labels=PANELS)
+def criteria(panels, arm, *, method=fitted):
+    tests, positive = commercial.criteria(panels, arm, method=method, labels=PANELS)
     primary = panels["prospective"]
-    joint = primary[arm + "_vs_" + fitted.INCUMBENT]
-    ordinary = primary[arm + "_vs_" + fitted.RECIPE.arms[0]]
+    joint = primary[arm + "_vs_" + method.INCUMBENT]
+    ordinary = primary[arm + "_vs_" + method.RECIPE.arms[0]]
     tests["prospective"].update(
         joint_other=meets(joint, "other", .010),
         joint_four=meets(joint, "four_stems", .003),
