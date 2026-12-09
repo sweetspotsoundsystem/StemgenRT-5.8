@@ -113,7 +113,7 @@ def assess(p,digest,out,children,label,*,method=None):
     peers=fader_null.peer_models(children);device=next(peers.parameters()).device;ref=p["shrinkage"]
     models=method.donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
     knots=early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
-    scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots),
+    scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False)),
                         interventions=study.views,kinds=study.KINDS)
 
 
@@ -143,7 +143,7 @@ def report(p,digest,out,*,method=None):
     print(method.RECIPE.schema,passed,flush=True)
 
 
-def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None,method=None):
+def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None,method=None,refine_roundoff=None):
     method=sys.modules[__name__] if method is None else method
     if sha(plan_path)!=plan_sha or sha(path)!=digest or arm not in method.RECIPE.arms:raise ValueError("Changed native remix continuation")
     p=read(plan_path);old=method.previous(p);ref=p["shrinkage"]
@@ -155,7 +155,8 @@ def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace
     graphs=old["parallel_graphs"]|{"donor":{"path":str(graph),"sha256":graph_sha}}
     origin=dict(arm=arm,plan_sha256=plan_sha,checkpoint_sha256=digest,steps=STEPS,previous_checkpoint_sha256=p["continued_source"]["checkpoint_sha256"],
                 previous_arm=p["continued_source"]["arm"],post_gain=.75)
-    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,method.ORIGIN,origin,trace=trace)
+    mode = p.get("refine_vocal_roundoff",False) if refine_roundoff is None else refine_roundoff
+    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,method.ORIGIN,origin,trace=trace,refine_roundoff=mode)
 
 
 if __name__=="__main__":trained.main(sys.modules[__name__])

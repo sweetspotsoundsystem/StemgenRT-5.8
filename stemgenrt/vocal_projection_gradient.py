@@ -16,11 +16,11 @@ def divide(a, norm):
 class NearestVocal(torch.autograd.Function):
     """Use the shipped float32 projection and differentiate its continuous geometry."""
     @staticmethod
-    def forward(ctx, mix, anchor, proposed):
+    def forward(ctx, mix, anchor, proposed, refine_roundoff=False):
         if mix.requires_grad or anchor.requires_grad:
             raise ValueError("The mixture and established vocal waveform must be frozen")
         ctx.save_for_backward(mix, anchor, proposed)
-        return dual_bound_bass.project(mix, anchor, proposed, bounds.BOUND_DB)
+        return dual_bound_bass.project(mix, anchor, proposed, bounds.BOUND_DB, refine_roundoff=refine_roundoff)
 
     @staticmethod
     def backward(ctx, output_grad):
@@ -57,4 +57,5 @@ class NearestVocal(torch.autograd.Function):
         result = torch.where((y2 <= origin_limit) & (offset2 <= mixture_limit), g, result)
         # When either ball is a singleton the physical output is independent of the proposal.
         result = torch.where((origin_limit > 0) & (mixture_limit > 0), result, 0.)
-        return None, None, result.flatten(-2)[..., :proposed.shape[-1]].to(proposed.dtype)
+        proposal_grad = result.flatten(-2)[..., :proposed.shape[-1]].to(proposed.dtype)
+        return (None, None, proposal_grad, None)[:len(ctx.needs_input_grad)]

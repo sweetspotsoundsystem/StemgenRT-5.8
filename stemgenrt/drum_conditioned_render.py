@@ -170,7 +170,7 @@ def main():
         load=lambda:(teacher_gain(p,"cuda"),early.load_settings(trained.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],"cuda"))
         def render(peers,w,weights):
             child=trained.deploy(p|{"active_digest":a.plan_sha256},peers,a.checkpoint,a.checkpoint_sha256,arm)["vocals"]
-            return early.render(peers,w,"cuda",weights[0],child,weights[1],"parallel")
+            return early.render(peers,w,"cuda",weights[0],child,weights[1],"parallel",refine_roundoff=p.get("refine_vocal_roundoff",False))
     elif p["schema"]=="parallel-residual-vocals-v1":
         from . import parallel_residual_vocals as early, vocal_correction_shrinkage as shrink
         from .bandwise_drum_blend import teacher_gain

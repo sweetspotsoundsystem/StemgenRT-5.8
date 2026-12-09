@@ -138,7 +138,7 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
         fraction,_=shrink.activity(waves,v.to(device),torch.zeros((3,2,15),device=device,dtype=torch.float64))
         fraction=fraction[:,warm//128:];knots=torch.full((3,),.75,device=device,dtype=torch.float64)
         frozen=source_consistency.render_bass(incumbent,inputs,warm)
-        baseline=early.correction(m,v0,frozen,fraction,knots)
+        baseline=early.correction(m,v0,frozen,fraction,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
     rows={}
     for arm,student in students.items():
         opt=opts[arm];opt.zero_grad(set_to_none=True);child=student["vocals"]
@@ -147,7 +147,7 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
         with physical.input_gradient(child):
             differentiable=source_consistency.render_bass(child,inputs,warm)
             extra=emitted+(differentiable-differentiable.detach())
-            y=trained.deployed_vocal(m,v0,extra,fraction,knots)
+            y=trained.deployed_vocal(m,v0,extra,fraction,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
             ordinary,delta=losses(m,db,y,baseline,target,bg)
             loss=ordinary if supervised_only or arm==RECIPE.arms[0] else (1.-CONSISTENCY)*ordinary+CONSISTENCY*delta
             if supervised_objective is not None:
