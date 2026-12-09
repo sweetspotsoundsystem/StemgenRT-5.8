@@ -110,7 +110,7 @@ def losses(mix,instruments,candidate,incumbent,voice,other,window=4096):
     return ordinary,delta
 
 
-def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None,gradient_filter=None,audio_loader=None,supervised_objective=None,prepared_views=None):
+def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None,gradient_filter=None,audio_loader=None,supervised_objective=None,prepared_views=None,prepare_objectives=None):
     allowed(p);device=next(base.parameters()).device
     if (device.type!="cuda" or p["fit_device"]!="cuda" or torch.cuda.device_count()!=1
             or os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"]):
@@ -139,6 +139,13 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
         fraction=fraction[:,warm//128:];knots=torch.full((3,),.75,device=device,dtype=torch.float64)
         frozen=source_consistency.render_bass(incumbent,inputs,warm)
         baseline=early.correction(m,v0,frozen,fraction,knots)
+        if prepare_objectives is not None:
+            if not supervised_only or supervised_objective is not None:
+                raise ValueError("Prepared objectives require an exclusive supervised fit")
+            objectives = prepare_objectives(m,db,v0,inputs,warm,fraction,knots,baseline,target,bg)
+            if set(objectives) != set(students):
+                raise ValueError("A student is missing its prepared target")
+
     rows={}
     for arm,student in students.items():
         opt=opts[arm];opt.zero_grad(set_to_none=True);child=student["vocals"]
@@ -150,10 +157,11 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
             y=trained.deployed_vocal(m,v0,extra,fraction,knots)
             ordinary,delta=losses(m,db,y,baseline,target,bg)
             loss=ordinary if supervised_only or arm==RECIPE.arms[0] else (1.-CONSISTENCY)*ordinary+CONSISTENCY*delta
-            if supervised_objective is not None:
+            objective = supervised_objective if prepare_objectives is None else objectives[arm]
+            if objective is not None:
                 if not supervised_only:
                     raise ValueError("Custom waveform supervision requires a supervised-only fit")
-                loss,statistics=supervised_objective(m,db,y,baseline,target,bg,ordinary)
+                loss,statistics=objective(m,db,y,baseline,target,bg,ordinary)
             if loss.device!=device or not torch.isfinite(loss):raise ArithmeticError("Invalid CUDA accompaniment loss")
             loss.backward()
         named=parameters(student);params=tuple(named.values())
@@ -167,7 +175,7 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
             upper=early.bounds.bound_ratios(m,v0,y).amax(0).tolist()
         rows[arm]=dict(supervised=ordinary.item(),null=delta.item(),loss=loss.item(),gradient_norm=norm.item(),worst_vocal_ratios=upper,
                        incumbent_peak_difference=float((y.detach()-baseline).abs().max()))
-        if supervised_objective is not None:
+        if objective is not None:
             rows[arm]["target_statistics"]=statistics
     return dict(address=address,training_device=str(device),source_checkpoint_sha256=source_sha or p["projected_reference"]["checkpoint_sha256"],
                 audio_sha256=checkpoint.state_sha256({"mix":waves,"vocals":voices,"other":others}),
