@@ -120,18 +120,19 @@ def sources(plan, peers, device):
     return {"joint":("parallel",joint),"balanced":("parallel",other)}, knots
 
 
-def measure(plan, media, peers, donors, knots, device):
+def measure(plan, media, peers, donors, knots, device, *, target_fn=consensus_windows):
     if torch.device(device).type != "cuda":
         raise RuntimeError("Measurements on experimental audio require the registered CUDA GPU")
     wave = media["mixture"][None]
-    stems, output, certificates = early.scheduled_signals(peers,wave,device,plan["teacher_gain"],knots,donors)
+    stems, output, certificates = early.scheduled_signals(peers,wave,device,plan["teacher_gain"],knots,donors,
+        refine_roundoff=plan.get("refine_vocal_roundoff",False),block=plan.get("vocal_stream_block_samples"))
     drums, _, bass, _, _ = stems
     instruments = (drums + bass)[0]
     start = plan["warmup_samples"]
     mix, truth, background, db, y, z = [v[:,start:].to(device) for v in
         (wave[0],media["vocals"],media["other"],instruments,output["joint"][0],output["balanced"][0])]
     implied = mix.double() - db.double() - background.double()
-    target, stats = consensus_windows(y,z,truth,implied)
+    target, stats = target_fn(y,z,truth,implied)
     for name, v in (("vocals",truth),("other",background)):
         stats[name+"_signal"] = v.double().unflatten(-1,(-1,WINDOW)).square().sum((0,2))
     for ratios in certificates.values():
@@ -179,7 +180,7 @@ def summarize(cases):
     return artists, domains, criteria
 
 
-def score(plan, digest, out, replay):
+def score(plan, digest, out, replay, *, measure_clip=measure):
     device = torch.device("cuda:0")
     children = systems(plan, device)
     tracks = children[0]
@@ -211,7 +212,7 @@ def score(plan, digest, out, replay):
                     track = tracks[item["id"]]
                     check_track(track,item)
                     media = read_audio(track,item["offset"],plan | {"scored_samples":CLIP-WARM},seen)
-                actual = identity | measure(plan,media,peers,donors,knots,device)
+                actual = identity | measure_clip(plan,media,peers,donors,knots,device)
                 if replay:
                     if actual != read(record):
                         raise ValueError("CUDA replay differs from the original waveform or target")
@@ -223,7 +224,7 @@ def score(plan, digest, out, replay):
         save(out/"recovery-verification.json",dict(plan_sha256=digest,files=files,exact_cuda_replay=True))
 
 
-def main():
+def main(*, schema=SCHEMA, measure_clip=measure, summarize_cases=summarize):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage",choices=("score","replay","report"))
     for key in ("plan","output"):
@@ -231,7 +232,7 @@ def main():
     parser.add_argument("--sha256",required=True)
     args=parser.parse_args()
     plan=read(args.plan)
-    if (sha(args.plan)!=args.sha256 or plan["schema"]!=SCHEMA or plan["optimizer_updates"]!=0 or plan["score_device"]!="cuda"
+    if (sha(args.plan)!=args.sha256 or plan["schema"]!=schema or plan["optimizer_updates"]!=0 or plan["score_device"]!="cuda"
             or plan["warmup_samples"]!=WARM or plan["scored_samples"]!=CLIP-WARM or plan["objective"]["window"]!=WINDOW
             or any(sha(f)!=h for f,h in (plan["source_bindings"] | plan["input_bindings"]).items())):
         raise ValueError("Changed training-crop diagnostic plan")
@@ -246,7 +247,7 @@ def main():
         cases=[read(args.output/f) for f in sorted(files)]
         if [row["item"] for row in cases]!=plan["clips"]:
             raise ValueError("Training crop coverage differs")
-        artists,domains,checks=summarize(cases)
+        artists,domains,checks=summarize_cases(cases)
         save(args.output/"result.json",dict(plan_sha256=args.sha256,files=files,artists=artists,domains=domains,criteria=checks,
             qualifies=all(all(v.values()) for v in checks.values()),optimizer_updates=0,deployable=False))
         return
@@ -255,7 +256,7 @@ def main():
     configure(plan["seed"],"cuda")
     if runtime("cuda")!=plan["training_runtime"]:
         raise ValueError("Changed CUDA runtime")
-    score(plan,args.sha256,args.output,args.stage=="replay")
+    score(plan,args.sha256,args.output,args.stage=="replay",measure_clip=measure_clip)
 
 
 if __name__ == "__main__":
