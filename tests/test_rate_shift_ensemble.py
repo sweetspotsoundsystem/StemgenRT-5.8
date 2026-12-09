@@ -59,7 +59,8 @@ def test_pilot_requires_both_domains_and_compares_with_equal_cost_offset():
                     factor = studio_scale if root == "moisesdb_train" else .93
                     errors = {"original":[1.]*4, "rate":[factor]*4, "offset":[.96]*4}
                     r = {"mix_energy":2., "target_energy":[1.]*4, "errors":errors}
-                    rows.append({"item":{"artist":str(i),"root":root},
+                    source = "musdb18hq_train" if root == "moisesdb_train" and i % 2 else root
+                    rows.append({"item":{"artist":str(i),"root":source},
                                  "views":{"natural":r,"vocal_solo":r,"vocal_absent":r}})
         return rows
     _, domains, criteria = screen.summarize(cases(.93))

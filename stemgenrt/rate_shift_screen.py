@@ -12,6 +12,7 @@ SCHEMA = "offline-rate-shift-ensemble-v1"
 SEED = 20261391
 MODES = ("rate", "offset")
 ROLES = fader_null.SOURCES
+SCORE_START = 120832
 TAIL = 1024
 METRICS = (*ROLES, "four_stems", "vocal_solo", "vocal_absent")
 
@@ -22,7 +23,7 @@ def measure(plan, media, peers, donors, knots, device):
     if (torch.device(device).type != "cuda" or plan["vocal_stream_block_samples"] != 32768
             or not plan["refine_vocal_roundoff"] or rule["rates"] != list(map(list, ensemble.RATES))
             or rule["offset_samples"] != list(ensemble.OFFSETS) or rule["tail_samples"] != TAIL
-            or rule["seed"] != SEED):
+            or rule["score_start"] != SCORE_START or rule["seed"] != SEED):
         raise ValueError("Changed the registered physical renderer")
     schedule, expert = donors["joint"]
     def render(wave):
@@ -34,7 +35,7 @@ def measure(plan, media, peers, donors, knots, device):
 
     stems = torch.stack([media[k] for k in ROLES])
     v = ROLES.index("vocals")
-    active = slice(plan["warmup_samples"], clips.CLIP - TAIL)
+    active = slice(SCORE_START, clips.CLIP - TAIL)
     measurements = {}
     for kind in ("natural", "vocal_solo", "vocal_absent"):
         alone = torch.zeros_like(stems)
@@ -57,7 +58,7 @@ def measure(plan, media, peers, donors, knots, device):
             record["source_sha256"][key] = checkpoint.state_sha256(dict(zip(ROLES, y, strict=True)))
             record["additive"][key] = True
         measurements[kind] = record
-    return dict(views=measurements, scored_frames=clips.CLIP - clips.WARM - TAIL,
+    return dict(views=measurements, scored_frames=clips.CLIP - SCORE_START - TAIL,
                 optimizer_updates=0, model="joint_remix", distinct_model_renders=15)
 
 
@@ -93,14 +94,17 @@ def summarize(cases):
     by_artist = defaultdict(list)
     for row in cases:
         item = row["item"]
-        by_artist[item["root"], item["artist"]].append(row)
+        if item["root"] not in ("commercial_training","musdb18hq_train","moisesdb_train"):
+            raise ValueError("Unknown training corpus")
+        domain = "commercial" if item["root"] == "commercial_training" else "studio"
+        by_artist[domain, item["artist"]].append(row)
     if not by_artist or any(len(rows) != 2 for rows in by_artist.values()):
         raise ValueError("The pilot needs two registered excerpts per artist")
     pairs = (("rate", "original"), ("offset", "original"), ("rate", "offset"))
     artists, domains = {}, {}
     for (root, name), rows in sorted(by_artist.items()):
         artists.setdefault(root, {})[name] = {f"{a}_vs_{b}":artist_scores(rows,a,b) for a,b in pairs}
-    if set(artists) != {"commercial_training", "moisesdb_train"}:
+    if set(artists) != {"commercial","studio"}:
         raise ValueError("Expected both training domains")
     for root, singers in artists.items():
         comparisons = {}
