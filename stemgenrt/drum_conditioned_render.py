@@ -145,9 +145,11 @@ def main():
         if arm not in stereo.ARMS:cli.error("Select tied or mid_side stereo gain")
         load=lambda:(teacher_gain(p,"cuda"),stereo.load(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256)[arm])
         render=lambda peers,w,x:stereo.render(peers,w,"cuda",x[0],shrink.source(stereo.previous(p),peers),x[1])
-    elif p["schema"] in ("parallel-vocal-regret-training-v1","accompaniment-invariant-vocals-v1","continued-accompaniment-vocals-v1","remix-vocal-layer-training-v1","commercial-remix-domain-training-v1","dual-domain-vocal-guard-v1","balanced-residual-vocal-target-v1","cross-domain-backing-exchange-v1","vocal-consensus-distillation-v1","frequency-vocal-distillation-v1","harmonically-matched-backing-v1"):
+    elif p["schema"] in ("parallel-vocal-regret-training-v1","accompaniment-invariant-vocals-v1","continued-accompaniment-vocals-v1","remix-vocal-layer-training-v1","commercial-remix-domain-training-v1","dual-domain-vocal-guard-v1","balanced-residual-vocal-target-v1","cross-domain-backing-exchange-v1","vocal-consensus-distillation-v1","frequency-vocal-distillation-v1","harmonically-matched-backing-v1","offset-vocal-distillation-v1"):
         from . import parallel_residual_vocals as early
-        if p["schema"]=="harmonically-matched-backing-v1":
+        if p["schema"]=="offset-vocal-distillation-v1":
+            from . import offset_vocal_distillation as trained
+        elif p["schema"]=="harmonically-matched-backing-v1":
             from . import harmonic_backing_exchange as trained
         elif p["schema"]=="frequency-vocal-distillation-v1":
             from . import frequency_vocal_distillation as trained
