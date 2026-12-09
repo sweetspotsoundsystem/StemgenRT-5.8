@@ -145,9 +145,15 @@ def main():
         if arm not in stereo.ARMS:cli.error("Select tied or mid_side stereo gain")
         load=lambda:(teacher_gain(p,"cuda"),stereo.load(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256)[arm])
         render=lambda peers,w,x:stereo.render(peers,w,"cuda",x[0],shrink.source(stereo.previous(p),peers),x[1])
-    elif p["schema"] in ("parallel-vocal-regret-training-v1","accompaniment-invariant-vocals-v1","continued-accompaniment-vocals-v1","remix-vocal-layer-training-v1","commercial-remix-domain-training-v1","dual-domain-vocal-guard-v1","balanced-residual-vocal-target-v1","cross-domain-backing-exchange-v1"):
+    elif p["schema"] in ("parallel-vocal-regret-training-v1","accompaniment-invariant-vocals-v1","continued-accompaniment-vocals-v1","remix-vocal-layer-training-v1","commercial-remix-domain-training-v1","dual-domain-vocal-guard-v1","balanced-residual-vocal-target-v1","cross-domain-backing-exchange-v1","vocal-consensus-distillation-v1","frequency-vocal-distillation-v1","harmonically-matched-backing-v1"):
         from . import parallel_residual_vocals as early
-        if p["schema"]=="cross-domain-backing-exchange-v1":
+        if p["schema"]=="harmonically-matched-backing-v1":
+            from . import harmonic_backing_exchange as trained
+        elif p["schema"]=="frequency-vocal-distillation-v1":
+            from . import frequency_vocal_distillation as trained
+        elif p["schema"]=="vocal-consensus-distillation-v1":
+            from . import vocal_consensus_distillation as trained
+        elif p["schema"]=="cross-domain-backing-exchange-v1":
             from . import cross_domain_backing_exchange as trained
         elif p["schema"]=="balanced-residual-vocal-target-v1":
             from . import balanced_residual_vocal_target as trained
@@ -170,7 +176,7 @@ def main():
         load=lambda:(teacher_gain(p,"cuda"),early.load_settings(trained.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],"cuda"))
         def render(peers,w,weights):
             child=trained.deploy(p|{"active_digest":a.plan_sha256},peers,a.checkpoint,a.checkpoint_sha256,arm)["vocals"]
-            return early.render(peers,w,"cuda",weights[0],child,weights[1],"parallel",refine_roundoff=p.get("refine_vocal_roundoff",False))
+            return early.render(peers,w,"cuda",weights[0],child,weights[1],"parallel",refine_roundoff=p.get("refine_vocal_roundoff",False),block=p.get("vocal_stream_block_samples"))
     elif p["schema"]=="parallel-residual-vocals-v1":
         from . import parallel_residual_vocals as early, vocal_correction_shrinkage as shrink
         from .bandwise_drum_blend import teacher_gain

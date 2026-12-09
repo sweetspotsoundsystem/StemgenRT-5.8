@@ -172,7 +172,7 @@ def assess(p, digest, out, children, label, *, method=None, catalogue_labels=("c
     ref = p["shrinkage"]
     models = method.donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
     knots = early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
-    catalogue.score_panel(p,digest,out,label,device,lambda w,t,s:joint.measured(peers,w,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False)))
+    catalogue.score_panel(p,digest,out,label,device,lambda w,t,s:joint.measured(peers,w,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False),block=p.get("vocal_stream_block_samples")))
 
 
 def verify_replay(p, path):

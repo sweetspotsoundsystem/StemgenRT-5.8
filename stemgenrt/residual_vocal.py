@@ -11,8 +11,9 @@ CONTROL = "frozen_vocal"
 
 
 @torch.inference_mode()
-def base_signals(peers, mix, device, bass_gain):
-    first, drums, vocals, directions = cascade.outputs(peers, mix, device)
+def base_signals(peers, mix, device, bass_gain, *, block=None):
+    options = {} if block is None else {"block": block}
+    first, drums, vocals, directions = cascade.outputs(peers, mix, device, **options)
     bass = first + bass_gain * directions["second_pass"]
     residual = mix - ((drums + bass) + vocals)
     return drums, first, bass, vocals, residual

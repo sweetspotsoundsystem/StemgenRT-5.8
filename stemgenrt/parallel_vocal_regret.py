@@ -124,21 +124,23 @@ def step(p, tracks, base, students, opts, address, seen, *, incumbent):
     check_track(track,address)
     media = read_audio(track,address["offset"],p|{"scored_samples":p["train_scored_samples"]},seen)
     waves,target,other = expert.views(media,address["vocal_gain"],address["guard"])
+    block = p.get("vocal_stream_block_samples")
+    stream_options = {} if block is None else {"block": block}
     warm = p["warmup_samples"]
     with torch.no_grad():
-        d,b0,b,v,_ = residual_vocal.base_signals(base,waves,device,p["teacher_gain"])
+        d,b0,b,v,_ = residual_vocal.base_signals(base,waves,device,p["teacher_gain"],**stream_options)
         early_input = (waves-((d+b0)+v)).to(device)
         m,db,v0,vt,ot = (x[...,warm:].to(device) for x in (waves,d+b,v,target,other))
         frac,_ = shrink.activity(waves.to(device),v.to(device),torch.zeros((3,2,15),device=device,dtype=torch.float64))
         frac = frac[:,warm//128:]
         knots = torch.full((3,),.75,device=device,dtype=torch.float64)
-        refextra = source_consistency.render_bass(incumbent,early_input,warm)
+        refextra = source_consistency.render_bass(incumbent,early_input,warm,**stream_options)
         ref = early.correction(m,v0,refextra,frac,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
     rows = {}
     for arm,student in students.items():
         opt = opts[arm]
         opt.zero_grad(set_to_none=True)
-        extra = source_consistency.render_bass(student["vocals"],early_input,warm)
+        extra = source_consistency.render_bass(student["vocals"],early_input,warm,**stream_options)
         output = deployed_vocal(m,v0,extra,frac,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
         mean,tail,changes = objectives(m,db,output,ref,vt,ot)
         loss = mean if arm=="mean_regret" else tail
@@ -196,8 +198,8 @@ def donors(p,digest,peers,path,signature,*,method=None):
     return {"serial":("serial",inc),"parallel":("parallel",inc),**{a:("parallel",v) for a,v in raw.items()}}
 
 
-def measured(peers,mix,truth,start,device,gain,models,knots,*,refine_roundoff=False):
-    leaves,outputs,cert = early.scheduled_signals(peers,mix,device,gain,knots,models,refine_roundoff=refine_roundoff)
+def measured(peers,mix,truth,start,device,gain,models,knots,*,refine_roundoff=False,block=None):
+    leaves,outputs,cert = early.scheduled_signals(peers,mix,device,gain,knots,models,refine_roundoff=refine_roundoff,block=block)
     rows = scoring.score_signals(leaves,mix,truth,start,device,vocal_outputs=outputs)
     for i,row in enumerate(rows):
         row.update(verified_hops=(mix.shape[-1]+127)//128,bounds={a:v[i].tolist() for a,v in cert.items()})
@@ -213,7 +215,7 @@ def assess(p,digest,out,children,label,*,method=None):
     ref = p["shrinkage"]
     knots = early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
     scoring.score_panel(p,digest,out,children,label,device,
-                        lambda m,t,s:measured(peers,m,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False)),
+                        lambda m,t,s:measured(peers,m,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False),block=p.get("vocal_stream_block_samples")),
                         interventions=study.views,kinds=study.KINDS)
 
 
@@ -276,15 +278,15 @@ def main(method=None):
     ap.add_argument("--sha256",required=True);ap.add_argument("--panel",choices=getattr(method,"SCORE_PANELS",("transfer","development")))
     ap.add_argument("--arm",choices=method.RECIPE.arms);ap.add_argument("--onnx",type=Path)
     a=ap.parse_args();p=read(a.plan)
-    if (sha(a.plan)!=a.sha256 or p["schema"]!=method.RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=method.LR or p["steps"]!=STEPS
-            or len(p["schedule"])!=STEPS or p["schedule"]!=read(p["addresses"]["path"])["schedule"] or (p["warmup_samples"],p["train_scored_samples"])!=(88064,65536)
+    if (sha(a.plan)!=a.sha256 or p["schema"]!=method.RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=method.LR or p["steps"]!=method.STEPS
+            or len(p["schedule"])!=method.STEPS or p["schedule"]!=read(p["addresses"]["path"])["schedule"] or (p["warmup_samples"],p["train_scored_samples"])!=(88064,65536)
             or (a.panel is not None)!=(a.stage=="score") or (a.arm is not None)!=(a.stage=="export") or (a.onnx is not None)!=(a.stage=="export")
             or any(sha(f)!=v for f,v in (p["source_bindings"]|p["input_bindings"]).items())):
         raise ValueError("Changed continued vocal objective, addresses, runtime or stage")
     allowed(p);method.previous(p);a.output.mkdir(parents=True,exist_ok=True)
     if a.stage=="report":
         end=read(a.output/"endpoint.json")
-        if end["plan_sha256"]!=a.sha256 or end["checkpoint_sha256"]!=sha(a.output/"paired.pt") or end["steps"]!=STEPS:
+        if end["plan_sha256"]!=a.sha256 or end["checkpoint_sha256"]!=sha(a.output/"paired.pt") or end["steps"]!=method.STEPS:
             raise ValueError("Changed trained vocal endpoint")
         method.report(p,a.sha256,a.output);return
     if a.stage=="export":

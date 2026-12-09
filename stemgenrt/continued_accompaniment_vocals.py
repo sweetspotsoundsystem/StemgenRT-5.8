@@ -82,13 +82,13 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent):
 def deploy(p,peers,path,digest,arm,*,method=None):
     method=sys.modules[__name__] if method is None else method
     origin=starting(p,peers,schema=method.RECIPE.schema);raw=torch.load(path,map_location="cpu",weights_only=True)
-    model=expert.deploy(peers,path,digest,arm,recipe=method.RECIPE,origin_key=method.ORIGIN,learning_rate=method.LR,parameter_selector=method.parameters)
+    model=expert.deploy(peers,path,digest,arm,recipe=method.RECIPE,origin_key=method.ORIGIN,learning_rate=method.LR,parameter_selector=method.parameters,expected_steps=method.STEPS)
     if (raw["plan_sha256"]!=p["active_digest"] or [v["address"] for v in raw["history"]]!=p["schedule"]
             or any(v["source_checkpoint_sha256"]!=p["continued_source"]["checkpoint_sha256"] for v in raw["history"])
             or any(q["incumbent_peak_difference"]!=0 for q in raw["history"][0]["arms"].values())):
         raise ValueError("Changed continuation checkpoint, schedule or initial playback")
     child=model["vocals"]
-    count=origin.provenance["training_updates"];child.provenance.update(parent_training_updates=count,training_updates=count+STEPS)
+    count=origin.provenance["training_updates"];child.provenance.update(parent_training_updates=count,training_updates=count+method.STEPS)
     child.provenance[method.ORIGIN].update(previous_checkpoint_sha256=p["continued_source"]["checkpoint_sha256"],previous_arm=p["continued_source"]["arm"],post_gain=.75)
     return model
 
@@ -113,7 +113,7 @@ def assess(p,digest,out,children,label,*,method=None):
     peers=fader_null.peer_models(children);device=next(peers.parameters()).device;ref=p["shrinkage"]
     models=method.donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
     knots=early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
-    scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False)),
+    scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False),block=p.get("vocal_stream_block_samples")),
                         interventions=study.views,kinds=study.KINDS)
 
 
@@ -148,12 +148,12 @@ def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace
     if sha(plan_path)!=plan_sha or sha(path)!=digest or arm not in method.RECIPE.arms:raise ValueError("Changed native remix continuation")
     p=read(plan_path);old=method.previous(p);ref=p["shrinkage"]
     state=paired.validated_payload(torch.load(path,map_location="cpu",weights_only=True),plan_sha256=plan_sha,recipe=method.RECIPE,learning_rate=method.LR)
-    if (state["step"]!=STEPS or state["parents"]!=p["peers"] or [v["address"] for v in state["history"]]!=p["schedule"]
+    if (state["step"]!=method.STEPS or state["parents"]!=p["peers"] or [v["address"] for v in state["history"]]!=p["schedule"]
             or any(v["source_checkpoint_sha256"]!=p["continued_source"]["checkpoint_sha256"] for v in state["history"])):
         raise ValueError("Unexpected native continuation cursor or donor")
     knots=early.load_settings(old,ref["checkpoint"],ref["checkpoint_sha256"],"cpu")
     graphs=old["parallel_graphs"]|{"donor":{"path":str(graph),"sha256":graph_sha}}
-    origin=dict(arm=arm,plan_sha256=plan_sha,checkpoint_sha256=digest,steps=STEPS,previous_checkpoint_sha256=p["continued_source"]["checkpoint_sha256"],
+    origin=dict(arm=arm,plan_sha256=plan_sha,checkpoint_sha256=digest,steps=method.STEPS,previous_checkpoint_sha256=p["continued_source"]["checkpoint_sha256"],
                 previous_arm=p["continued_source"]["arm"],post_gain=.75)
     mode = p.get("refine_vocal_roundoff",False) if refine_roundoff is None else refine_roundoff
     return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,method.ORIGIN,origin,trace=trace,refine_roundoff=mode)

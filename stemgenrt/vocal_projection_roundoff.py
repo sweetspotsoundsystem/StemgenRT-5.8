@@ -18,6 +18,7 @@ from .vocal_symmetry_training import systems
 
 
 SCHEMA = "vocal-projection-roundoff-v1"
+BLOCK_SCHEMA = "bounded-vocal-streaming-v1"
 MODES = ("legacy", "refined")
 ARMS = ("joint", "balanced")
 
@@ -98,7 +99,7 @@ def score(plan, digest, out):
             continue
         group, start, n = entry["panel"], entry["offset"], entry["frames"]
         item, = [v for v in sets[group] if v["id"] == entry["id"] and v["artist"] == entry["artist"]]
-        if n != sizes[group]:
+        if n < 1 or (plan["schema"] == SCHEMA and n != sizes[group]):
             raise ValueError("Unregistered waveform length")
         if group == "studio":
             material = read_audio(tracks[item["id"]], start, plan | {"warmup_samples":0, "scored_samples":n}, seen)
@@ -118,7 +119,7 @@ def score(plan, digest, out):
                 allowed(plan)
                 refine = mode == "refined"
                 scored = early.render(peers, w, "cuda", plan["teacher_gain"], models[arm], knots,
-                                      "parallel", refine_roundoff=refine)[0].numpy()
+                                      "parallel", refine_roundoff=refine, block=plan.get("vocal_stream_block_samples"))[0].numpy()
                 np.testing.assert_array_equal(scored[3], w.numpy()[0]-((scored[0]+scored[1])+scored[2]))
                 with module.streaming_session(ref["plan"], ref["plan_sha256"], ref["checkpoint"], ref["checkpoint_sha256"],
                                               name, graph["path"], graph["sha256"], refine_roundoff=refine) as session:
@@ -165,9 +166,13 @@ def main():
     ap.add_argument("stage",choices=("score","report"));ap.add_argument("--plan",type=Path,required=True)
     ap.add_argument("--sha256",required=True);ap.add_argument("--output",type=Path,required=True)
     args=ap.parse_args();p=read(args.plan)
-    if (sha(args.plan)!=args.sha256 or p["schema"]!=SCHEMA or p["optimizer_updates"]!=0 or p["score_device"]!="cuda"
-            or len(p["objective"]["clips"])!=13 or any(sha(f)!=h for f,h in (p["source_bindings"]|p["input_bindings"]).items())):
+    counts = {SCHEMA: 13, BLOCK_SCHEMA: 25}
+    if (sha(args.plan) != args.sha256 or p["schema"] not in counts or p["optimizer_updates"] != 0 or p["score_device"] != "cuda"
+            or len(p["objective"]["clips"]) != counts[p["schema"]]
+            or any(sha(f) != h for f,h in (p["source_bindings"] | p["input_bindings"]).items())):
         raise ValueError("Changed projection comparison")
+    if p["schema"] == BLOCK_SCHEMA and not (p["vocal_stream_block_samples"] == p["objective"]["stream_block_samples"] == 32768 and p["refine_vocal_roundoff"] is True):
+        raise ValueError("Changed registered recurrent block or projection")
     allowed(p)
     if args.stage=="report":
         report(p,args.sha256,args.output)
