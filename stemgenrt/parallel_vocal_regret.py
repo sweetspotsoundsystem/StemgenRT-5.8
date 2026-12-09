@@ -125,21 +125,22 @@ def step(p, tracks, base, students, opts, address, seen, *, incumbent):
     media = read_audio(track,address["offset"],p|{"scored_samples":p["train_scored_samples"]},seen)
     waves,target,other = expert.views(media,address["vocal_gain"],address["guard"])
     block = p.get("vocal_stream_block_samples")
+    stream_options = {} if block is None else {"block": block}
     warm = p["warmup_samples"]
     with torch.no_grad():
-        d,b0,b,v,_ = residual_vocal.base_signals(base,waves,device,p["teacher_gain"],block=block)
+        d,b0,b,v,_ = residual_vocal.base_signals(base,waves,device,p["teacher_gain"],**stream_options)
         early_input = (waves-((d+b0)+v)).to(device)
         m,db,v0,vt,ot = (x[...,warm:].to(device) for x in (waves,d+b,v,target,other))
         frac,_ = shrink.activity(waves.to(device),v.to(device),torch.zeros((3,2,15),device=device,dtype=torch.float64))
         frac = frac[:,warm//128:]
         knots = torch.full((3,),.75,device=device,dtype=torch.float64)
-        refextra = source_consistency.render_bass(incumbent,early_input,warm,block=block)
+        refextra = source_consistency.render_bass(incumbent,early_input,warm,**stream_options)
         ref = early.correction(m,v0,refextra,frac,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
     rows = {}
     for arm,student in students.items():
         opt = opts[arm]
         opt.zero_grad(set_to_none=True)
-        extra = source_consistency.render_bass(student["vocals"],early_input,warm,block=block)
+        extra = source_consistency.render_bass(student["vocals"],early_input,warm,**stream_options)
         output = deployed_vocal(m,v0,extra,frac,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
         mean,tail,changes = objectives(m,db,output,ref,vt,ot)
         loss = mean if arm=="mean_regret" else tail

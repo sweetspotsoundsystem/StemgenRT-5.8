@@ -63,13 +63,14 @@ def activity(mixture,bass,device,*,output_device="cpu"):
 
 @torch.inference_mode()
 def outputs(peers,mixture,device,true_drums=None,*,block=None):
-    drums=stream(peers["drums"],mixture,device,block)
-    vocals=stream(peers["vocals"],mixture,device,block)
+    options = {} if block is None else {"block": block}
+    drums=stream(peers["drums"],mixture,device,**options)
+    vocals=stream(peers["vocals"],mixture,device,**options)
     views=[mixture,mixture-drums]
     if true_drums is not None:
         if true_drums.shape!=mixture.shape:raise ValueError("Unequal Drums and mixture geometry")
         views.append(mixture-true_drums)
-    n=len(mixture);passes=stream(peers["bass"],torch.cat(views),device,block).split(n)
+    n=len(mixture);passes=stream(peers["bass"],torch.cat(views),device,**options).split(n)
     bass=passes[0];g=activity(mixture,bass,device)[:,None]
     directions={"second_pass":g*(passes[1]-bass),"direct":-g*drums}
     if true_drums is not None:directions["reference_drums"]=g*(passes[2]-bass)

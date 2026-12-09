@@ -39,18 +39,20 @@ def correction(mix, voice, extra, fraction, knots, *, refine_roundoff=False):
 def signals(peers, mix, device, bass_gain, donor, knots, arms=ARMS, *, refine_roundoff=False, block=None):
     if not arms or not set(arms) <= set(ARMS) or len(set(arms)) != len(arms):
         raise ValueError("Choose distinct residual vocal schedules")
-    return scheduled_signals(peers, mix, device, bass_gain, knots, {a:(a,donor) for a in arms}, refine_roundoff=refine_roundoff, block=block)
+    options = {} if block is None else {"block": block}
+    return scheduled_signals(peers, mix, device, bass_gain, knots, {a:(a,donor) for a in arms}, refine_roundoff=refine_roundoff, **options)
 
 
 @torch.inference_mode()
 def scheduled_signals(peers, mix, device, bass_gain, knots, callers, *, refine_roundoff=False, block=None):
     if not callers or any(schedule not in ARMS for schedule,_ in callers.values()):
         raise ValueError("Choose a registered input schedule for each vocal donor")
-    drums, first, bass, voice, serial = residual_vocal.base_signals(peers, mix, device, bass_gain, block=block)
+    options = {} if block is None else {"block": block}
+    drums, first, bass, voice, serial = residual_vocal.base_signals(peers, mix, device, bass_gain, **options)
     inputs = {"serial": serial, "parallel": mix - ((drums + first) + voice)}
     scores, certificates = {}, {}
     for arm,(schedule,donor) in callers.items():
-        extra = cascade.stream(donor, inputs[schedule], device, block)
+        extra = cascade.stream(donor, inputs[schedule], device, **options)
         result = torch.empty_like(voice)
         maxima = torch.zeros((len(mix), 3, 2), dtype=torch.float64, device=device)
         history = torch.zeros((len(mix), 2, shrink.WINDOW-1), dtype=torch.float64, device=device)
@@ -73,7 +75,8 @@ def scheduled_signals(peers, mix, device, bass_gain, knots, callers, *, refine_r
 
 @torch.inference_mode()
 def render(peers, mix, device, bass_gain, donor, knots, arm, *, refine_roundoff=False, block=None):
-    (d, _, b, _, _), stems, _ = signals(peers, mix, device, bass_gain, donor, knots, (arm,), refine_roundoff=refine_roundoff, block=block)
+    options = {} if block is None else {"block": block}
+    (d, _, b, _, _), stems, _ = signals(peers, mix, device, bass_gain, donor, knots, (arm,), refine_roundoff=refine_roundoff, **options)
     v = stems[arm]
     return torch.stack((d, b, v, mix-((d+b)+v)), 1)
 
