@@ -15,12 +15,13 @@ def source(plan, *, method=fitted):
     return src
 
 
-def selection(p, peers, device, *, method=fitted):
+def selection(p, peers, device, *, method=fitted, references=None):
     src = source(p, method=method)
     ref, earlier = p["continuation"], src["shrinkage"]
     models = method.donors(src, ref["plan_sha256"], peers, ref["checkpoint"], ref["checkpoint_sha256"])
     knots = early.load_settings(method.previous(src), earlier["checkpoint"], earlier["checkpoint_sha256"], device)
-    return {k:models[k] for k in ("parallel",method.INCUMBENT,*p["score_arms"])}, knots
+    baseline = ("parallel", method.INCUMBENT) if references is None else references
+    return {k:models[k] for k in (*baseline,*p["score_arms"])}, knots
 
 
 def criteria(panels, arm, *, method=fitted, labels=PANELS):

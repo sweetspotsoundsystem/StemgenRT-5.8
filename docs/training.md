@@ -1101,3 +1101,18 @@ Run `python -m stemgenrt.balanced_target_catalogues` for the conditional four-ca
 `stemgenrt.cross_domain_backing_exchange` tests whether changing the recording domain of the backing improves vocal separation. The `within_domain` and `cross_domain` arms train from the same joint-remix checkpoint on the same 1,024 singer crops. Commercial and studio schedule positions are paired reciprocally within each vocal-solo or vocal-absent group. Each backing crop appears the same number of times in each fit. One common peak limiter keeps the natural views, the solo/mute views and all vocal targets bit-identical. The within-domain control can receive a different peak scale from the earlier commercial study. The report includes the archived commercial model as a further reference.
 
 Run `python -m stemgenrt.cross_domain_backing_exchange` with the registered `--plan`, `--sha256` and `--output`. The stages are `fit`, `replay`, `score`, `report` and `export`. Scoring uses the 128-artist reference-level set, the 64-artist commercial set and both studio sets. Each trained vocal model has the existing five-call, 256-sample deployment path.
+
+
+### Catalogue confirmation of cross-domain accompaniment
+
+`python -m stemgenrt.cross_backing_catalogues` evaluates a qualifying backing exchange on the four fixed panels of 96, 186, 56 and 53 artists. It scores the cross-domain and matched within-domain models alongside the original parallel separator, the joint-remix donor and the archived commercial model. The `score` and `report` stages use the same panels and acceptance thresholds as the preceding balanced-target catalogue protocol.
+
+### Reflected vocal objective update
+
+`stemgenrt.reflected_vocal_update` assembles two native vocal experts from the joint-remix model and two matched mixed-domain fits. The ordinary fit and the balanced waveform-target fit both start from the joint model and see the same 1,024 crops. The balanced objective and its training, optimizer recovery and export are in `stemgenrt.balanced_residual_vocal_target`.
+
+In `prepare`, the registered GPU forms two FP64 displacements across the last local and global vocal GRUs and their mask heads. The primary expert subtracts the balanced-minus-ordinary displacement from the ordinary weights. The descriptive control removes the positive projection of the ordinary-minus-joint displacement along that direction. A zero-length direction gives a zero coefficient. Both experts round once to native FP32 and preserve the frozen weight families. The checkpoint records the fitted source identities, squared-displacement geometry through the norms and inner product, coefficients and hashes. The `replay` stage repeats assembly on the GPU.
+
+Run `score` with each of `--panel development`, `--panel transfer` and `--panel prospective`, then run `report`. Each stage takes the registered `--plan`, `--sha256` and `--output` directory. Scores cover the complete recordings and physical solo/mute interventions on the 14 development, 40 studio transfer and 96 commercial artists. The latter catalogue was previously assessed with the joint-remix model. Only the fixed reflection is eligible for selection. The untouched confirmation artists are outside this comparison.
+
+The `export` stage takes `--arm` and `--onnx`. Choices are `joint`, `ordinary`, `balanced`, `reflected` and `orthogonal`. The fifth-call vocal graph works with the frozen first stage, second-pass Bass, 256-sample alignment and exact residual Other. The module's `streaming_session` accepts the graph and checkpoint hashes. The reference `stemgenrt.drum_conditioned_render` command also accepts the plan, `reflected.pt` and any of the five arms.
