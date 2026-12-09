@@ -68,8 +68,8 @@ def target_loss(mix, instruments, candidate, incumbent, voice, other, ordinary, 
     return (geometry if apply else ordinary), stats
 
 
-def previous(plan):
-    upstream = domain.previous(plan, schema=RECIPE.schema)
+def previous(plan, *, schema=RECIPE.schema):
+    upstream = domain.previous(plan, schema=schema)
     ref = plan["domain_control"]
     if any(sha(ref[k]) != ref[k+"_sha256"] for k in ("plan","result","checkpoint","native")):
         raise ValueError("Mixed-domain replay source changed")

@@ -60,7 +60,7 @@ def pair_schedule(original,seed):
     return [{k:v[k] for k in fields}|dict(guard=v["guard"],partner=mates[i]) for i,v in enumerate(original)]
 
 
-def views(singer,backing,guard,warm,*,natural=False):
+def views(singer,backing,guard,warm,*,natural=False,max_output_scale=None):
     if guard not in ("vocal_solo","vocal_absent") or not 0<warm<singer["mixture"].shape[-1]:
         raise ValueError("Require a registered intervention and a positive warmup")
     a,va,oa=(singer[k] for k in ("mixture","vocals","other"))
@@ -74,6 +74,8 @@ def views(singer,backing,guard,warm,*,natural=False):
     if natural:scale=scale.new_ones(())
     mix=torch.stack((a,a if natural else va+scale*bg_b,va if solo else bg_a))
     limiter=(.95/mix.abs().amax().clamp_min(1e-12)).clamp_max(1.)
+    if max_output_scale is not None:
+        limiter=torch.minimum(limiter,max_output_scale)
     targets=torch.stack((va,va,va if solo else torch.zeros_like(va)))
     other=torch.stack((oa,oa if natural else scale*ob,torch.zeros_like(oa) if solo else oa))
     return limiter*mix,limiter*targets,limiter*other,scale,limiter
@@ -108,7 +110,7 @@ def losses(mix,instruments,candidate,incumbent,voice,other,window=4096):
     return ordinary,delta
 
 
-def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None,gradient_filter=None,audio_loader=None,supervised_objective=None):
+def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supervised_only=False,source_sha=None,gradient_filter=None,audio_loader=None,supervised_objective=None,prepared_views=None):
     allowed(p);device=next(base.parameters()).device
     if (device.type!="cuda" or p["fit_device"]!="cuda" or torch.cuda.device_count()!=1
             or os.environ.get("CUDA_VISIBLE_DEVICES")!=p["gpu_uuid"]):
@@ -124,9 +126,11 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
     if address["artist"]==partner["artist"] or address["root"]!=partner["root"]:
         raise ValueError("The two training excerpts must have distinct artists in the same corpus")
     warm=p["warmup_samples"]
-    singer=load(address)
-    backing=singer if natural else load(partner)
-    waves,voices,others,scale,limit=views(singer,backing,address["guard"],warm,natural=natural)
+    if prepared_views is None:
+        singer=load(address)
+        backing=singer if natural else load(partner)
+        prepared_views=views(singer,backing,address["guard"],warm,natural=natural)
+    waves,voices,others,scale,limit=prepared_views
     with torch.no_grad():
         cpu=waves.cpu();d,b0,b,v,_=residual_vocal.base_signals(base,cpu,device,p["teacher_gain"])
         inputs=(cpu-((d+b0)+v)).to(device)

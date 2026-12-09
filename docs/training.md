@@ -1095,3 +1095,9 @@ Use the `fit`, `replay`, `score`, `report` and `export` stages with the register
 ### Catalogue confirmation of the balanced waveform target
 
 Run `python -m stemgenrt.balanced_target_catalogues` for the conditional four-catalogue comparison of `balanced_target` with `commercial_replay`, the joint-remix donor and the original parallel model. It uses the same 391 artists, full-song and intervention scoring, bootstrap seed and acceptance thresholds as the preceding vocal-guard catalogue protocol. The 19 artists reserved for a subsequent independent assessment remain outside these four groups.
+
+## Exchange studio and commercial accompaniment
+
+`stemgenrt.cross_domain_backing_exchange` tests whether changing the recording domain of the backing improves vocal separation. The `within_domain` and `cross_domain` arms train from the same joint-remix checkpoint on the same 1,024 singer crops. Commercial and studio schedule positions are paired reciprocally within each vocal-solo or vocal-absent group. Each backing crop appears the same number of times in each fit. One common peak limiter keeps the natural views, the solo/mute views and all vocal targets bit-identical. The within-domain control can receive a different peak scale from the earlier commercial study. The report includes the archived commercial model as a further reference.
+
+Run `python -m stemgenrt.cross_domain_backing_exchange` with the registered `--plan`, `--sha256` and `--output`. The stages are `fit`, `replay`, `score`, `report` and `export`. Scoring uses the 128-artist reference-level set, the 64-artist commercial set and both studio sets. Each trained vocal model has the existing five-call, 256-sample deployment path.
