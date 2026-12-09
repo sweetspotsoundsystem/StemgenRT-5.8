@@ -85,13 +85,13 @@ def start_donor(p, peers):
     return shrink.source(previous(p),peers)
 
 
-def deployed_vocal(mix, anchor, extra, fraction, knots):
+def deployed_vocal(mix, anchor, extra, fraction, knots, *, refine_roundoff=False):
     # Frozen streaming outputs can share the device with the active student.
     # Autograd needs ordinary tensors to save the two projection centres.
     if torch.is_grad_enabled() and extra.requires_grad:
         mix = mix.clone() if mix.is_inference() else mix
         anchor = anchor.clone() if anchor.is_inference() else anchor
-    full = NearestVocal.apply(mix, anchor, anchor+.7*extra)
+    full = NearestVocal.apply(mix, anchor, anchor+.7*extra, refine_roundoff)
     smooth = (anchor.double()+.75*(full.double()-anchor.double())).float()
     with torch.no_grad():
         exact = shrink.estimate(mix,anchor,full,fraction,knots[None])[0]
@@ -133,13 +133,13 @@ def step(p, tracks, base, students, opts, address, seen, *, incumbent):
         frac = frac[:,warm//128:]
         knots = torch.full((3,),.75,device=device,dtype=torch.float64)
         refextra = source_consistency.render_bass(incumbent,early_input,warm)
-        ref = early.correction(m,v0,refextra,frac,knots)
+        ref = early.correction(m,v0,refextra,frac,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
     rows = {}
     for arm,student in students.items():
         opt = opts[arm]
         opt.zero_grad(set_to_none=True)
         extra = source_consistency.render_bass(student["vocals"],early_input,warm)
-        output = deployed_vocal(m,v0,extra,frac,knots)
+        output = deployed_vocal(m,v0,extra,frac,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
         mean,tail,changes = objectives(m,db,output,ref,vt,ot)
         loss = mean if arm=="mean_regret" else tail
         if loss.device!=device or not torch.isfinite(loss):
@@ -196,8 +196,8 @@ def donors(p,digest,peers,path,signature,*,method=None):
     return {"serial":("serial",inc),"parallel":("parallel",inc),**{a:("parallel",v) for a,v in raw.items()}}
 
 
-def measured(peers,mix,truth,start,device,gain,models,knots):
-    leaves,outputs,cert = early.scheduled_signals(peers,mix,device,gain,knots,models)
+def measured(peers,mix,truth,start,device,gain,models,knots,*,refine_roundoff=False):
+    leaves,outputs,cert = early.scheduled_signals(peers,mix,device,gain,knots,models,refine_roundoff=refine_roundoff)
     rows = scoring.score_signals(leaves,mix,truth,start,device,vocal_outputs=outputs)
     for i,row in enumerate(rows):
         row.update(verified_hops=(mix.shape[-1]+127)//128,bounds={a:v[i].tolist() for a,v in cert.items()})
@@ -213,7 +213,7 @@ def assess(p,digest,out,children,label,*,method=None):
     ref = p["shrinkage"]
     knots = early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
     scoring.score_panel(p,digest,out,children,label,device,
-                        lambda m,t,s:measured(peers,m,t,s,device,p["teacher_gain"],models,knots),
+                        lambda m,t,s:measured(peers,m,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False)),
                         interventions=study.views,kinds=study.KINDS)
 
 
@@ -245,7 +245,7 @@ def report(p,digest,out,*,recipe=RECIPE,matched_improvement=None):
                                coverage=coverage,certificates=cert,criteria=criteria,qualified_arms=passed,qualifies=any(passed.values())))
     print("Matched regret continuation",passed,flush=True)
 
-def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None,method=None):
+def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace=None,method=None,refine_roundoff=None):
     method = sys.modules[__name__] if method is None else method
     if sha(plan_path)!=plan_sha or sha(path)!=digest or arm not in method.RECIPE.arms:
         raise ValueError("Changed vocal continuation plan, arm or checkpoint")
@@ -258,7 +258,8 @@ def streaming_session(plan_path,plan_sha,path,digest,arm,graph,graph_sha,*,trace
     graphs=old["parallel_graphs"]|{"donor":{"path":str(graph),"sha256":graph_sha}}
     origin=dict(arm=arm,plan_sha256=plan_sha,checkpoint_sha256=digest,steps=STEPS,
                 earlier_projected_checkpoint_sha256=p["projected_reference"]["checkpoint_sha256"],post_gain=.75)
-    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,method.ORIGIN,origin,trace=trace)
+    mode = p.get("refine_vocal_roundoff",False) if refine_roundoff is None else refine_roundoff
+    return early.ParallelSession.from_graphs(graphs,p["teacher_gain"],knots,method.ORIGIN,origin,trace=trace,refine_roundoff=mode)
 
 
 def main(method=None):

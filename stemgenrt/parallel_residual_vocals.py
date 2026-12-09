@@ -30,20 +30,20 @@ def load_settings(p, path, digest, device):
     return knots
 
 
-def correction(mix, voice, extra, fraction, knots):
-    projected = bounds.project(mix, voice, extra, "nearest_waveform", .7)
+def correction(mix, voice, extra, fraction, knots, *, refine_roundoff=False):
+    projected = bounds.project(mix, voice, extra, "nearest_waveform", .7, refine_roundoff=refine_roundoff)
     return shrink.estimate(mix, voice, projected, fraction, knots[None])[0]
 
 
 @torch.inference_mode()
-def signals(peers, mix, device, bass_gain, donor, knots, arms=ARMS):
+def signals(peers, mix, device, bass_gain, donor, knots, arms=ARMS, *, refine_roundoff=False):
     if not arms or not set(arms) <= set(ARMS) or len(set(arms)) != len(arms):
         raise ValueError("Choose distinct residual vocal schedules")
-    return scheduled_signals(peers, mix, device, bass_gain, knots, {a:(a,donor) for a in arms})
+    return scheduled_signals(peers, mix, device, bass_gain, knots, {a:(a,donor) for a in arms}, refine_roundoff=refine_roundoff)
 
 
 @torch.inference_mode()
-def scheduled_signals(peers, mix, device, bass_gain, knots, callers):
+def scheduled_signals(peers, mix, device, bass_gain, knots, callers, *, refine_roundoff=False):
     if not callers or any(schedule not in ARMS for schedule,_ in callers.values()):
         raise ValueError("Choose a registered input schedule for each vocal donor")
     drums, first, bass, voice, serial = residual_vocal.base_signals(peers, mix, device, bass_gain)
@@ -58,7 +58,7 @@ def scheduled_signals(peers, mix, device, bass_gain, knots, callers):
             sl = slice(left, left+cascade.BLOCK)
             m, v, x = (t[..., sl].to(device) for t in (mix, voice, extra))
             fraction, history = shrink.activity(m, v, history)
-            corrected = correction(m, v, x, fraction, knots)
+            corrected = correction(m, v, x, fraction, knots, refine_roundoff=refine_roundoff)
             result[..., sl] = corrected.cpu()
             if not certificates:
                 for k, wave in enumerate((drums, bass)):
@@ -72,8 +72,8 @@ def scheduled_signals(peers, mix, device, bass_gain, knots, callers):
 
 
 @torch.inference_mode()
-def render(peers, mix, device, bass_gain, donor, knots, arm):
-    (d, _, b, _, _), stems, _ = signals(peers, mix, device, bass_gain, donor, knots, (arm,))
+def render(peers, mix, device, bass_gain, donor, knots, arm, *, refine_roundoff=False):
+    (d, _, b, _, _), stems, _ = signals(peers, mix, device, bass_gain, donor, knots, (arm,), refine_roundoff=refine_roundoff)
     v = stems[arm]
     return torch.stack((d, b, v, mix-((d+b)+v)), 1)
 
@@ -110,7 +110,7 @@ class ParallelSession:
         return cls.from_graphs(p["parallel_graphs"],p["teacher_gain"],knots,"projected_vocal_expert",expected,trace=trace)
 
     @classmethod
-    def from_graphs(cls,paths,bass_gain,knots,origin_key,expected,*,trace=None):
+    def from_graphs(cls,paths,bass_gain,knots,origin_key,expected,*,trace=None,refine_roundoff=False):
         import onnxruntime as ort
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = opts.inter_op_num_threads = 1
@@ -132,11 +132,14 @@ class ParallelSession:
                 or origin.get("parents") != base["child_weight_sha256"] or any(origin.get(k)!=v for k,v in expected.items())
                 or base["architecture"]["graph_alignment_samples"] != HOP or voc["architecture"]["graph_alignment_samples"] != HOP):
             raise ValueError("Incompatible first-stage or second-stage ONNX graphs")
-        return cls(parent, bass, donor, bass_gain, knots, trace=trace)
+        session = cls(parent, bass, donor, bass_gain, knots, trace=trace)
+        session.refine_roundoff = refine_roundoff
+        return session
 
     def __init__(self, parent, bass, donor, bass_gain, knots, *, trace=None):
         self.parent, self.bass, self.donor = (_Branch(s) for s in (parent, bass, donor))
         self.bass_gain, self.knots, self.trace = bass_gain, knots, trace
+        self.refine_roundoff = False
         self.fade = (.5-.5*np.cos(np.arange(HOP)*np.pi/(HOP-1))).astype(np.float32)
         self.workers = ThreadPoolExecutor(max_workers=self.worker_count)
         self.reset()
@@ -182,7 +185,7 @@ class ParallelSession:
 
     def vocal_output(self, mix, voice, extra):
         fraction, self.history = shrink.activity(mix, voice, self.history)
-        return correction(mix, voice, extra, fraction, self.knots)
+        return correction(mix, voice, extra, fraction, self.knots, refine_roundoff=self.refine_roundoff)
 
     def step(self, chunk, valid=HOP):
         if chunk.shape != (1, 2, HOP) or chunk.dtype != np.float32 or type(valid) is not int or not 0 <= valid <= HOP:

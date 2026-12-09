@@ -39,7 +39,7 @@ def ray_limit(mix, parent, proposal):
     return out.flatten(-2)[...,:mix.shape[-1]]
 
 
-def project(mix, parent, correction, arm, strength):
+def project(mix, parent, correction, arm, strength, *, refine_roundoff=False):
     if (arm not in ARMS or strength not in STRENGTHS or mix.shape!=parent.shape or mix.shape!=correction.shape
             or mix.ndim!=3 or mix.shape[1]!=2 or mix.shape[-1]==0
             or any(t.device!=mix.device or t.dtype!=torch.float32 for t in (mix,parent,correction))):
@@ -49,7 +49,7 @@ def project(mix, parent, correction, arm, strength):
     proposal=parent+strength*correction
     if arm=="along_correction":
         return ray_limit(mix,parent,proposal)
-    return dual_bound_bass.project(mix,parent,proposal,BOUND_DB)
+    return dual_bound_bass.project(mix,parent,proposal,BOUND_DB,refine_roundoff=refine_roundoff)
 
 
 def bound_ratios(mix, parent, result):

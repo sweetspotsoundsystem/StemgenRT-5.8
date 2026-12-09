@@ -11,7 +11,7 @@ BOUNDS_MUTE = True
 ARMS = tuple(RADII_DB)
 
 
-def project(mix, parent, proposal, radius_db):
+def project(mix, parent, proposal, radius_db, *, refine_roundoff=False):
     if (mix.ndim!=3 or mix.shape[1]!=2 or mix.shape[-1]<1 or mix.shape!=parent.shape or mix.shape!=proposal.shape
             or any(x.dtype!=torch.float32 or x.device!=mix.device for x in (mix,parent,proposal)) or radius_db not in RADII_DB.values()):
         raise ValueError("Expected matching physical stereo float32 tensors and a registered radius")
@@ -51,9 +51,25 @@ def project(mix, parent, proposal, radius_db):
     rounded = nearest.float()
     one_step = torch.nextafter(rounded,center.float())
     interior = (nearest+(center-nearest)*(2.**-18)).float()
-    fixed = torch.where(feasible(interior.double()),interior,b.float())
-    fixed = torch.where(feasible(one_step.double()),one_step,fixed)
-    out = torch.where(feasible(rounded.double()),rounded,fixed)
+    rounded_ok = feasible(rounded.double())
+    step_ok = feasible(one_step.double())
+    interior_ok = feasible(interior.double())
+    fallback = b.float()
+    if refine_roundoff and not torch.all(rounded_ok | step_ok | interior_ok):
+        # The anchor is representable and meets both bounds. Keep the last admissible
+        # FP32 point as we approach the continuous projection along that segment.
+        low, high = torch.zeros_like(zero_limit), torch.ones_like(zero_limit)
+        change = nearest-b
+        for _ in range(18):
+            mid = (low+high)*.5
+            candidate = (b + mid*change).float()
+            accept = feasible(candidate.double())
+            fallback = torch.where(accept, candidate, fallback)
+            low = torch.where(accept, mid, low)
+            high = torch.where(accept, high, mid)
+    fixed = torch.where(interior_ok, interior, fallback)
+    fixed = torch.where(step_ok, one_step, fixed)
+    out = torch.where(rounded_ok, rounded, fixed)
     return out.flatten(-2)[...,:mix.shape[-1]]
 
 
