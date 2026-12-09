@@ -14,7 +14,8 @@ def test_native_and_offset_targets_share_normalization_and_physical_loss():
     functions=method.objectives({first:base,second:offset},d,{"passes":3})
     for arm,value in ((first,.5),(second,.5+.75*.35)):
         actual,info=functions[arm](mix,None,base,base,None,None,torch.tensor(2.))
-        assert actual.item()==pytest.approx(value) and info=={"passes":3}
+        assert actual.item()==pytest.approx(value) and info["passes"]==3
+        assert info["distillation_loss"]==pytest.approx((value-.5)/.75)
     torch.testing.assert_close(method.denominator(base,base,base),torch.full((3,),256e-12,dtype=torch.float64))
     with pytest.raises(ValueError):
         method.denominator(mix[:1],base,offset)

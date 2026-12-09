@@ -1,5 +1,6 @@
 """Distill an offline sample-origin vocal ensemble into the existing native fifth call."""
 from functools import partial
+import math
 import sys
 from types import SimpleNamespace
 
@@ -52,7 +53,7 @@ def denominator(mix, original, offset):
 def objectives(bank, weight, statistics):
     def loss(arm,mixture,instruments,y,incumbent,truth,other,ordinary):
         imitation=training.distillation_loss(y,bank[arm],weight)
-        return .25*ordinary+.75*imitation,statistics
+        return .25*ordinary+.75*imitation,statistics|{"distillation_loss":imitation.detach().item()}
     return {a:partial(loss,a) for a in RECIPE.arms}
 
 
@@ -118,7 +119,15 @@ def report(plan,digest,out):
     if len(history)!=STEPS or [r["address"] for r in history]!=plan["schedule"]:raise ValueError("Incomplete student steps")
     movement=[0.,0.,0.]
     for row in history:
-        a,b=[row["arms"][k]["target_statistics"] for k in RECIPE.arms]
+        common=[]
+        for k in RECIPE.arms:
+            arm=row["arms"][k]
+            info=dict(arm["target_statistics"])
+            imitation=info.pop("distillation_loss")
+            if not math.isclose(arm["loss"],.25*arm["supervised"]+.75*imitation,rel_tol=2e-12,abs_tol=2e-12):
+                raise ValueError("The recorded paired objective does not match its physical components")
+            common.append(info)
+        a,b=common
         if (row["training_device"]!="cuda:0" or a!=b or a["passes_per_view"]!=3 or a["scored_frames"]!=65536
                 or any(v<0 for v in a["displacement"]) or any(d<=0 for d in a["denominators"])):
             raise ValueError("Changed paired waveform targets")
