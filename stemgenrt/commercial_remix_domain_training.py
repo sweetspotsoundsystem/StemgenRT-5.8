@@ -145,16 +145,17 @@ def step(p, tracks, base, students, opts, address, seen, *, incumbent, loader):
                 views=views, arms=arms)
 
 
-def train(p, digest, out, children, *, replay):
+def train(p, digest, out, children, *, replay, method=None):
+    method = sys.modules[__name__] if method is None else method
     peers = fader_null.peer_models(children)
-    inc = continued.starting(p,peers,schema=RECIPE.schema)
-    names = parameters(peers)
+    inc = continued.starting(p,peers,schema=method.RECIPE.schema)
+    names = method.parameters(peers)
     initial = {"vocals."+k:v.detach() for k,v in inc.named_parameters() if "vocals."+k in names}
     if tuple(initial) != tuple(names):
         raise ValueError("Incomplete trained joint donor")
-    protocol = SimpleNamespace(RECIPE=RECIPE,LR=LR,STEPS=STEPS,parameters=parameters,
-                               step=partial(step,incumbent=inc,loader=CommercialCrops(p)),deploy=partial(deploy,p|{"active_digest":digest}))
-    fader_training.fit(p,digest,out,children,STEPS,replay=replay,protocol=protocol,initial_heads=initial)
+    protocol = SimpleNamespace(RECIPE=method.RECIPE,LR=method.LR,STEPS=method.STEPS,parameters=method.parameters,
+                               step=partial(method.step,incumbent=inc,loader=CommercialCrops(p)),deploy=partial(method.deploy,p|{"active_digest":digest}))
+    fader_training.fit(p,digest,out,children,method.STEPS,replay=replay,protocol=protocol,initial_heads=initial)
 
 
 deploy = partial(continued.deploy, method=sys.modules[__name__])

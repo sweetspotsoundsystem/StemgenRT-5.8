@@ -1082,3 +1082,11 @@ Run `python -m stemgenrt.dual_domain_vocal_guard` using the usual `--plan`, `--s
 The `vocal-guard-catalogues-v1` study evaluates the two fixed endpoints from `stemgenrt.dual_domain_vocal_guard` after the guarded endpoint qualifies on the independent commercial artists and studio transfer set. The four panels cover 96, 186, 56 and 53 further artists. They compare the guarded update with ordinary commercial training, the joint-remix donor and the original parallel model.
 
 Run `python -m stemgenrt.vocal_guard_catalogues score` with `--plan`, `--sha256`, `--output` and each of `--panel prospective`, `curated`, `additional` and `external`. The `report` stage checks the vocal gain over ordinary commercial training, the curated vocal floor and replication across catalogues.
+
+## A shared target for vocal and residual Other errors
+
+`stemgenrt.balanced_residual_vocal_target` trains on a waveform target derived from the exact residual relation. The labeled vocal waveform gives the desired vocal output. Subtracting the estimated Drums, estimated Bass and labeled Other from the mixture gives the vocal output that would recover Other exactly. In each 4,096-sample stereo window the frozen joint-remix output defines one error radius for each of these two references.
+
+The candidate targets the point between those reference waveforms that minimizes the larger fractional error. If the radii are `rv` and `ro`, the point lies the fraction `rv / (rv + ro)` of the way from the vocal reference to the Other-implied vocal. A perfect reference stays exact. The two fits share their audio, optimizer and 1,024 CUDA updates. `commercial_replay` takes the ordinary objective and must reproduce the earlier mixed-domain model. `balanced_target` uses the distance to the shared target. The training references are used only during fitting.
+
+Use the `fit`, `replay`, `score`, `report` and `export` stages with the registered `--plan`, `--sha256` and `--output`. The 128-artist reference-level and 64-artist commercial panels complement studio development and transfer. Native export and WAV rendering retain the existing five model calls and 256-sample alignment.
