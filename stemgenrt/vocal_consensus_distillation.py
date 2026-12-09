@@ -21,6 +21,7 @@ RECIPE = paired.PairedHeadRecipe("vocal-consensus-distillation-v1",
     ("uniform_teacher","window_teacher"), ("vocal_consensus_distillation",))
 STEPS, LR = domain.STEPS, domain.LR
 ORIGIN = "vocal_consensus_distillation"
+ORACLE_SCHEMA = oracle.SCHEMA
 INCUMBENT = continued.INCUMBENT
 ALTERNATE = "balanced_specialist"
 SCORE_PANELS = balanced.SCORE_PANELS
@@ -32,7 +33,7 @@ def ranked(seed, *parts):
     return hashlib.sha256(" ".join(map(str,(seed,*parts))).encode()).digest()
 
 
-def training_decks(songs, occupied, seed):
+def training_decks(songs, occupied, seed, *, counts=COUNTS):
     """Collect temporally disjoint whole excerpts, then sample training artists round-robin."""
     choices = defaultdict(lambda:defaultdict(list))
     for song in sorted(songs, key=lambda s:s["id"]):
@@ -51,7 +52,7 @@ def training_decks(songs, occupied, seed):
                 choices[song["root"]][song["artist"]].append(clip)
             cursor = max(cursor,right)
     decks = {}
-    for root,(count,_) in COUNTS.items():
+    for root,(count,_) in counts.items():
         by_artist = choices[root]
         artists = sorted(by_artist, key=lambda a:ranked(seed,root,a))
         for group in by_artist.values():
@@ -86,9 +87,9 @@ def paired_epoch(clips, seed):
     return views
 
 
-def schedule(decks, seed):
+def schedule(decks, seed, *, counts=COUNTS):
     orders={}
-    for root,(n,epochs) in COUNTS.items():
+    for root,(n,epochs) in counts.items():
         values=decks[root]
         if len(values)!=n or len({(v["id"],v["offset"]) for v in values})!=n or any(v["root"]!=root for v in values):
             raise ValueError("Changed training deck")
@@ -101,7 +102,7 @@ def schedule(decks, seed):
                 rows.append(item|dict(guard=("vocal_solo","vocal_absent")[(i+epoch)%2],exposure=epoch+1))
         orders[root]=iter(rows)
     order=("commercial_training","musdb18hq_train","commercial_training","moisesdb_train")
-    return [next(orders[root]) for _ in range(STEPS//4) for root in order]
+    return [next(orders[root]) for _ in range(sum(n*epochs for n,epochs in counts.values())//4) for root in order]
 
 
 @torch.no_grad()
@@ -139,25 +140,26 @@ def distillation_loss(candidate,target,denominator):
     return error.dot(error.new_tensor([.35,.35,.30]))
 
 
-def prepared(m,db,voice,inputs,warm,fraction,knots,baseline,target,other,*,alternate):
-    second=source_consistency.render_bass(alternate,inputs,warm)
-    prediction=early.correction(m,voice,second,fraction,knots)
-    bank,denominator,common=targets(m,db,baseline,prediction,target,other)
+def prepared(m,db,voice,inputs,warm,fraction,knots,baseline,target,other,*,alternate,target_fn=targets,block=None,refine_roundoff=False):
+    second=source_consistency.render_bass(alternate,inputs,warm,block=block)
+    prediction=early.correction(m,voice,second,fraction,knots,refine_roundoff=refine_roundoff)
+    bank,denominator,common=target_fn(m,db,baseline,prediction,target,other)
     def loss_for(arm,mixture,instruments,y,frozen,truth,background,ordinary):
         return distillation_loss(y,bank[arm],denominator),common
-    return {a:partial(loss_for,a) for a in RECIPE.arms}
+    return {a:partial(loss_for,a) for a in bank}
 
 
-def previous(plan):
-    old=continued.previous(plan,schema=RECIPE.schema)
+def previous(plan, *, method=None):
+    method=sys.modules[__name__] if method is None else method
+    old=continued.previous(plan,schema=method.RECIPE.schema)
     ref=plan["oracle_source"]
     if any(sha(ref[k])!=ref[k+"_sha256"] for k in ("plan","result","native")):
         raise ValueError("Training-only diagnostic provenance changed")
     op=read(ref["plan"]);result=read(ref["result"]);native=read(ref["native"])
-    if (op["schema"]!=oracle.SCHEMA or result["plan_sha256"]!=ref["plan_sha256"] or not result["qualifies"] or result["deployable"]
+    if (op["schema"]!=method.ORACLE_SCHEMA or result["plan_sha256"]!=ref["plan_sha256"] or not result["qualifies"] or result["deployable"]
             or native["plan_sha256"]!=ref["plan_sha256"] or not native["exact_residual"] or native["oracle_deployable"]
             or op["target_source"]!=plan["target_source"] or plan["continued_source"]!=read(plan["target_source"]["plan"])["continued_source"]
-            or plan["schedule"]!=schedule(plan["decks"],plan["seed"])):
+            or plan["schedule"]!=method.schedule(plan["decks"],plan["seed"])):
         raise ValueError("Unqualified diagnostic or changed vocal distillation schedule")
     return old
 
@@ -170,9 +172,10 @@ def alternate_donor(plan,peers):
     return balanced.deploy(src,peers,r["checkpoint"],r["checkpoint_sha256"],balanced.RECIPE.arms[1])["vocals"]
 
 
-def train(plan,digest,out,children,*,replay):
+def train(plan,digest,out,children,*,replay,method=None):
+    method=sys.modules[__name__] if method is None else method
     peers=fader_null.peer_models(children)
-    inc=continued.starting(plan,peers,schema=RECIPE.schema)
+    inc=continued.starting(plan,peers,schema=method.RECIPE.schema)
     alt=alternate_donor(plan,peers)
     names=parameters(peers)
     initial={"vocals."+k:v.detach() for k,v in inc.named_parameters() if "vocals."+k in names}
@@ -182,9 +185,9 @@ def train(plan,digest,out,children,*,replay):
     def update(p,tracks,base,students,opts,address,seen):
         return remix.step(p,tracks,base,students,opts,address,seen,incumbent=inc,supervised_only=True,
             source_sha=p["continued_source"]["checkpoint_sha256"],audio_loader=commercial if address["root"]=="commercial_training" else None,
-            prepare_objectives=partial(prepared,alternate=alt))
-    protocol=SimpleNamespace(RECIPE=RECIPE,STEPS=STEPS,LR=LR,parameters=parameters,step=update,deploy=partial(deploy,plan|{"active_digest":digest}))
-    fader_training.fit(plan,digest,out,children,STEPS,replay=replay,protocol=protocol,initial_heads=initial)
+            prepare_objectives=partial(prepared,alternate=alt,target_fn=method.targets,block=p.get("vocal_stream_block_samples"),refine_roundoff=p.get("refine_vocal_roundoff",False)))
+    protocol=SimpleNamespace(RECIPE=method.RECIPE,STEPS=method.STEPS,LR=method.LR,parameters=parameters,step=update,deploy=partial(method.deploy,plan|{"active_digest":digest}))
+    fader_training.fit(plan,digest,out,children,method.STEPS,replay=replay,protocol=protocol,initial_heads=initial)
 
 
 deploy=partial(continued.deploy,method=sys.modules[__name__])
@@ -192,13 +195,14 @@ streaming_session=partial(continued.streaming_session,method=sys.modules[__name_
 assess=partial(domain.assess,method=sys.modules[__name__],catalogue_labels=("commercial","reference_level"))
 
 
-def donors(plan,digest,peers,path,h):
-    models=continued.donors(plan,digest,peers,path,h,method=sys.modules[__name__])
+def donors(plan,digest,peers,path,h,*,method=None):
+    method=sys.modules[__name__] if method is None else method
+    models=continued.donors(plan,digest,peers,path,h,method=method)
     return models | {ALTERNATE:("parallel",alternate_donor(plan,peers))}
 
 
-def decisions(panels):
-    control,student=RECIPE.arms
+def decisions(panels, *, arms=RECIPE.arms):
+    control,student=arms
     def tab(label,other):return panels[label][student+"_vs_"+other]
     def ge(row,k,v):
         return row[k]["mean"] is not None and row[k]["mean"]>=v
@@ -216,24 +220,25 @@ def decisions(panels):
         stems=all(q["drums"]["mean"]==q["bass"]["mean"]==0. for q in (primary,held,studio)),per_hop_bounds=True)
 
 
-def report(plan,digest,out):
+def report(plan,digest,out,*,method=None):
+    method=sys.modules[__name__] if method is None else method
     payload=torch.load(out/"paired.pt",map_location="cpu",weights_only=True)
     raw=payload["history"]
-    if [v["address"] for v in raw]!=plan["schedule"] or len(raw)!=STEPS:
+    if [v["address"] for v in raw]!=plan["schedule"] or len(raw)!=method.STEPS:
         raise ValueError("Different training address history")
-    control,student=RECIPE.arms
+    control,student=method.RECIPE.arms
     windows=0;moved=Counter()
     for row in raw:
-        a,b=(row["arms"][k]["target_statistics"] for k in RECIPE.arms)
+        a,b=(row["arms"][k]["target_statistics"] for k in method.RECIPE.arms)
         if a!=b or a["windows_per_view"]!=16 or row["training_device"]!="cuda:0":
             raise ValueError("The two students received different teachers or views")
         windows+=3*a["windows_per_view"]
         moved.update(dict(zip(("natural","remix","guard"),a["moved_windows"],strict=True)))
-    arms=("parallel",INCUMBENT,ALTERNATE,*RECIPE.arms)
+    arms=("parallel",INCUMBENT,ALTERNATE,*method.RECIPE.arms)
     pairs=[(a,b) for a in arms for b in ("teacher","parent")] + [(a,b) for i,a in enumerate(arms) for b in arms[:i]] + [("teacher","parent")]
     panels,files,coverage,certificates=evaluation.summarize_results(plan,digest,out,arms,pairs)
     held,counts,more,tails=catalog.summarize(plan,digest,out,arms,pairs,labels=("commercial","reference_level"))
-    panels.update(held);checks=decisions(panels);passed=all(checks.values())
+    panels.update(held);checks=decisions(panels,arms=method.RECIPE.arms);passed=all(checks.values())
     save(out/"result.json",dict(plan_sha256=digest,endpoint_sha256=sha(out/"endpoint.json"),panels=panels,files=files|more,
         coverage=coverage|counts,certificates=certificates,vocal_tails=tails,training_device="cuda:0",
         teacher_windows=windows,moved_windows=dict(moved),criteria={student:checks},qualified_arms={student:passed},qualifies=passed))

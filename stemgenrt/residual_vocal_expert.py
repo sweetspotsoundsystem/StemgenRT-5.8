@@ -93,13 +93,13 @@ def step(p, tracks, base, students, optimizers, address, seen):
                 base_waveforms_sha256=parent_sha, arms=reports)
 
 
-def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert", learning_rate=LR, parameter_selector=parameters):
+def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_vocal_expert", learning_rate=LR, parameter_selector=parameters, expected_steps=STEPS):
     if arm not in recipe.arms or sha(path) != digest:
         raise ValueError("Changed trained vocal expert checkpoint or arm")
     payload = paired.validated_payload(torch.load(path, map_location="cpu", weights_only=True),
                                        recipe=recipe, learning_rate=learning_rate)
     hashes = {k: checkpoint.state_sha256(m.state_dict()) for k, m in peers.items()}
-    if (payload["step"] != STEPS or payload["steps"] != STEPS or len(payload["rng"]["cuda"]) != 1
+    if (payload["step"] != expected_steps or payload["steps"] != expected_steps or len(payload["rng"]["cuda"]) != 1
             or any(x["training_device"] != "cuda:0" for x in payload["history"])
             or payload["base_state_sha256"] != checkpoint.state_sha256(peers.state_dict()) or payload["parents"] != hashes):
         raise ValueError("Incomplete vocal expert fit or different native parents")
@@ -107,9 +107,9 @@ def deploy(peers, path, digest, arm, *, recipe=RECIPE, origin_key="residual_voca
     paired.apply_heads(adapted, payload["arms"][arm]["parameters"], parameters=parameter_selector)
     vocal = adapted["vocals"]
     previous = vocal.provenance["training_updates"]
-    vocal.provenance.update(parent_training_updates=previous, training_updates=previous+STEPS)
+    vocal.provenance.update(parent_training_updates=previous, training_updates=previous+expected_steps)
     vocal.provenance[origin_key] = dict(arm=arm, checkpoint_sha256=digest, plan_sha256=payload["plan_sha256"],
-                                        parents=hashes, steps=STEPS)
+                                        parents=hashes, steps=expected_steps)
     return adapted
 
 

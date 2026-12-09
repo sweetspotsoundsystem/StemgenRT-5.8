@@ -277,15 +277,15 @@ def main(method=None):
     ap.add_argument("--sha256",required=True);ap.add_argument("--panel",choices=getattr(method,"SCORE_PANELS",("transfer","development")))
     ap.add_argument("--arm",choices=method.RECIPE.arms);ap.add_argument("--onnx",type=Path)
     a=ap.parse_args();p=read(a.plan)
-    if (sha(a.plan)!=a.sha256 or p["schema"]!=method.RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=method.LR or p["steps"]!=STEPS
-            or len(p["schedule"])!=STEPS or p["schedule"]!=read(p["addresses"]["path"])["schedule"] or (p["warmup_samples"],p["train_scored_samples"])!=(88064,65536)
+    if (sha(a.plan)!=a.sha256 or p["schema"]!=method.RECIPE.schema or p["fit_device"]!="cuda" or p["lr"]!=method.LR or p["steps"]!=method.STEPS
+            or len(p["schedule"])!=method.STEPS or p["schedule"]!=read(p["addresses"]["path"])["schedule"] or (p["warmup_samples"],p["train_scored_samples"])!=(88064,65536)
             or (a.panel is not None)!=(a.stage=="score") or (a.arm is not None)!=(a.stage=="export") or (a.onnx is not None)!=(a.stage=="export")
             or any(sha(f)!=v for f,v in (p["source_bindings"]|p["input_bindings"]).items())):
         raise ValueError("Changed continued vocal objective, addresses, runtime or stage")
     allowed(p);method.previous(p);a.output.mkdir(parents=True,exist_ok=True)
     if a.stage=="report":
         end=read(a.output/"endpoint.json")
-        if end["plan_sha256"]!=a.sha256 or end["checkpoint_sha256"]!=sha(a.output/"paired.pt") or end["steps"]!=STEPS:
+        if end["plan_sha256"]!=a.sha256 or end["checkpoint_sha256"]!=sha(a.output/"paired.pt") or end["steps"]!=method.STEPS:
             raise ValueError("Changed trained vocal endpoint")
         method.report(p,a.sha256,a.output);return
     if a.stage=="export":

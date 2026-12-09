@@ -176,7 +176,7 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
             upper=early.bounds.bound_ratios(m,v0,y).amax(0).tolist()
         rows[arm]=dict(supervised=ordinary.item(),null=delta.item(),loss=loss.item(),gradient_norm=norm.item(),worst_vocal_ratios=upper,
                        incumbent_peak_difference=float((y.detach()-baseline).abs().max()))
-        if supervised_objective is not None:
+        if objective is not None:
             rows[arm]["target_statistics"]=statistics
     return dict(address=address,training_device=str(device),source_checkpoint_sha256=source_sha or p["projected_reference"]["checkpoint_sha256"],
                 audio_sha256=checkpoint.state_sha256({"mix":waves,"vocals":voices,"other":others}),
