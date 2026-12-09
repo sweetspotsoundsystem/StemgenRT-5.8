@@ -110,8 +110,8 @@ class CommercialCrops:
         return self.cache[uid][offset]
 
 
-def previous(p):
-    old = continued.previous(p, schema=RECIPE.schema)
+def previous(p, *, schema=RECIPE.schema):
+    old = continued.previous(p, schema=schema)
     ref = p["studio_control"]
     if any(sha(ref[k]) != ref[k+"_sha256"] for k in ("plan","checkpoint","result","native")):
         raise ValueError("Changed studio replay control")
@@ -162,14 +162,15 @@ donors = partial(continued.donors, method=sys.modules[__name__])
 streaming_session = partial(continued.streaming_session, method=sys.modules[__name__])
 
 
-def assess(p, digest, out, children, label):
-    if label != "commercial":
-        return continued.assess(p,digest,out,children,label,method=sys.modules[__name__])
+def assess(p, digest, out, children, label, *, method=None, catalogue_labels=("commercial",)):
+    method = sys.modules[__name__] if method is None else method
+    if label not in catalogue_labels:
+        return continued.assess(p,digest,out,children,label,method=method)
     peers = fader_null.peer_models(children)
     device = next(peers.parameters()).device
     ref = p["shrinkage"]
-    models = donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
-    knots = early.load_settings(previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
+    models = method.donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
+    knots = early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
     catalogue.score_panel(p,digest,out,label,device,lambda w,t,s:joint.measured(peers,w,t,s,device,p["teacher_gain"],models,knots))
 
 
