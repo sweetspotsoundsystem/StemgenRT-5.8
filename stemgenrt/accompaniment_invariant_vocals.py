@@ -125,6 +125,7 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
     partner=address["partner"]
     if address["artist"]==partner["artist"] or address["root"]!=partner["root"]:
         raise ValueError("The two training excerpts must have distinct artists in the same corpus")
+    block = p.get("vocal_stream_block_samples")
     warm=p["warmup_samples"]
     if prepared_views is None:
         singer=load(address)
@@ -132,20 +133,20 @@ def step(p,tracks,base,students,opts,address,seen,*,incumbent,natural=False,supe
         prepared_views=views(singer,backing,address["guard"],warm,natural=natural)
     waves,voices,others,scale,limit=prepared_views
     with torch.no_grad():
-        cpu=waves.cpu();d,b0,b,v,_=residual_vocal.base_signals(base,cpu,device,p["teacher_gain"])
+        cpu=waves.cpu();d,b0,b,v,_=residual_vocal.base_signals(base,cpu,device,p["teacher_gain"],block=block)
         inputs=(cpu-((d+b0)+v)).to(device)
         m,db,v0,target,bg=(w[...,warm:].to(device) for w in (waves,d+b,v,voices,others))
         fraction,_=shrink.activity(waves,v.to(device),torch.zeros((3,2,15),device=device,dtype=torch.float64))
         fraction=fraction[:,warm//128:];knots=torch.full((3,),.75,device=device,dtype=torch.float64)
-        frozen=source_consistency.render_bass(incumbent,inputs,warm)
+        frozen=source_consistency.render_bass(incumbent,inputs,warm,block=block)
         baseline=early.correction(m,v0,frozen,fraction,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
     rows={}
     for arm,student in students.items():
         opt=opts[arm];opt.zero_grad(set_to_none=True);child=student["vocals"]
         # The reference is the exact playback forward. The dropout-free training GRUs reserve backward state.
-        with torch.no_grad():emitted=source_consistency.render_bass(child,inputs,warm)
+        with torch.no_grad():emitted=source_consistency.render_bass(child,inputs,warm,block=block)
         with physical.input_gradient(child):
-            differentiable=source_consistency.render_bass(child,inputs,warm)
+            differentiable=source_consistency.render_bass(child,inputs,warm,block=block)
             extra=emitted+(differentiable-differentiable.detach())
             y=trained.deployed_vocal(m,v0,extra,fraction,knots,refine_roundoff=p.get("refine_vocal_roundoff",False))
             ordinary,delta=losses(m,db,y,baseline,target,bg)

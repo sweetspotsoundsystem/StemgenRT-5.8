@@ -16,6 +16,8 @@ KINDS = ("ordinary","solo","absent")
 @torch.inference_mode()
 def stream(child, waves, device, block=BLOCK):
     """Prime and flush the specialist once, returning every physically aligned input sample."""
+    if block is None:
+        block = BLOCK
     if waves.ndim!=3 or waves.shape[1]!=2 or waves.dtype!=torch.float32 or waves.shape[-1]<1 or block<HOP or block%HOP:
         raise ValueError("Expected nonempty stereo float32 audio and complete streaming blocks")
     frames=waves.shape[-1]
@@ -60,14 +62,14 @@ def activity(mixture,bass,device,*,output_device="cpu"):
 
 
 @torch.inference_mode()
-def outputs(peers,mixture,device,true_drums=None):
-    drums=stream(peers["drums"],mixture,device)
-    vocals=stream(peers["vocals"],mixture,device)
+def outputs(peers,mixture,device,true_drums=None,*,block=None):
+    drums=stream(peers["drums"],mixture,device,block)
+    vocals=stream(peers["vocals"],mixture,device,block)
     views=[mixture,mixture-drums]
     if true_drums is not None:
         if true_drums.shape!=mixture.shape:raise ValueError("Unequal Drums and mixture geometry")
         views.append(mixture-true_drums)
-    n=len(mixture);passes=stream(peers["bass"],torch.cat(views),device).split(n)
+    n=len(mixture);passes=stream(peers["bass"],torch.cat(views),device,block).split(n)
     bass=passes[0];g=activity(mixture,bass,device)[:,None]
     directions={"second_pass":g*(passes[1]-bass),"direct":-g*drums}
     if true_drums is not None:directions["reference_drums"]=g*(passes[2]-bass)

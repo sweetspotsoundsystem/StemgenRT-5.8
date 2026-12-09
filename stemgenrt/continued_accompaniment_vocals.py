@@ -113,7 +113,7 @@ def assess(p,digest,out,children,label,*,method=None):
     peers=fader_null.peer_models(children);device=next(peers.parameters()).device;ref=p["shrinkage"]
     models=method.donors(p,digest,peers,out/"paired.pt",read(out/"endpoint.json")["checkpoint_sha256"])
     knots=early.load_settings(method.previous(p),ref["checkpoint"],ref["checkpoint_sha256"],device)
-    scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False)),
+    scoring.score_panel(p,digest,out,children,label,device,lambda w,t,s:trained.measured(peers,w,t,s,device,p["teacher_gain"],models,knots,refine_roundoff=p.get("refine_vocal_roundoff",False),block=p.get("vocal_stream_block_samples")),
                         interventions=study.views,kinds=study.KINDS)
 
 

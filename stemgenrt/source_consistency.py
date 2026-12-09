@@ -19,15 +19,28 @@ def polarity_views(media, warm):
     return waves * common, truth[..., warm:] * common, float(common)
 
 
-def render_bass(child, waves, warm):
-    """Carry the complete Bass state through warmup and align the delayed output to the target."""
+def render_bass(child, waves, warm, *, block=None):
+    """Prime the recurrent state and retain its gradient across all scored chunks."""
+    if block is not None and (type(block) is not int or block < stem_swap.HOP or block % stem_swap.HOP):
+        raise ValueError("The streaming block must contain a positive whole number of hops")
     with torch.no_grad():
-        state = child.render(waves[..., :warm]).state
+        state = None
+        for part in waves[..., :warm].split(block or warm, dim=-1):
+            state = child.render(part, state).state
     scored = waves[..., warm:]
-    response = child.render(F.pad(scored, (0, stem_swap.HOP)), state)
-    if not torch.equal(response.delayed_mixture[..., stem_swap.HOP:], scored):
-        raise ArithmeticError("Bass prediction and physical waveform are misaligned")
-    return response.deployed[:, 0, :, stem_swap.HOP:]
+    padded = F.pad(scored, (0, stem_swap.HOP))
+    outputs = []
+    for start in range(0, padded.shape[-1], block or padded.shape[-1]):
+        part = padded[..., start:start+(block or padded.shape[-1])]
+        response = child.render(part, state)
+        state = response.state
+        first = max(0, stem_swap.HOP-start)
+        physical = max(0, start-stem_swap.HOP)
+        length = part.shape[-1]-first
+        if not torch.equal(response.delayed_mixture[..., first:], scored[..., physical:physical+length]):
+            raise ArithmeticError("Bass prediction and physical waveform are misaligned")
+        outputs.append(response.deployed[:, 0, :, first:])
+    return torch.cat(outputs, dim=-1)
 
 
 def inputs(plan, tracks, address, seen):
