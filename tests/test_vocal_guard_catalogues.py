@@ -1,11 +1,14 @@
 from copy import deepcopy
 
-from stemgenrt import vocal_guard_catalogues as study
+import pytest
+
+from stemgenrt import balanced_target_catalogues, vocal_guard_catalogues
 from stemgenrt.stereo_wiener_training import KINDS
 
 
-def test_confirmation_requires_a_vocal_gain_over_ordinary_training_and_the_curated_floor():
-    arm = "dual_vocal_guard"
+@pytest.mark.parametrize(("study", "arm"), [(vocal_guard_catalogues, "dual_vocal_guard"),
+                                           (balanced_target_catalogues, "balanced_target")])
+def test_confirmation_requires_a_vocal_gain_over_ordinary_training_and_the_curated_floor(study, arm):
     metrics = {name: {"mean": .035, "ci95": [.01, .06]}
                for name in (*KINDS[1:], "vocals", "other", "four_stems")}
     metrics["drums"] = metrics["bass"] = {"mean": 0.}

@@ -1090,3 +1090,8 @@ Run `python -m stemgenrt.vocal_guard_catalogues score` with `--plan`, `--sha256`
 The candidate targets the point between those reference waveforms that minimizes the larger fractional error. If the radii are `rv` and `ro`, the point lies the fraction `rv / (rv + ro)` of the way from the vocal reference to the Other-implied vocal. A perfect reference stays exact. The two fits share their audio, optimizer and 1,024 CUDA updates. `commercial_replay` takes the ordinary objective and must reproduce the earlier mixed-domain model. `balanced_target` uses the distance to the shared target. The training references are used only during fitting.
 
 Use the `fit`, `replay`, `score`, `report` and `export` stages with the registered `--plan`, `--sha256` and `--output`. The 128-artist reference-level and 64-artist commercial panels complement studio development and transfer. Native export and WAV rendering retain the existing five model calls and 256-sample alignment.
+
+
+### Catalogue confirmation of the balanced waveform target
+
+Run `python -m stemgenrt.balanced_target_catalogues` for the conditional four-catalogue comparison of `balanced_target` with `commercial_replay`, the joint-remix donor and the original parallel model. It uses the same 391 artists, full-song and intervention scoring, bootstrap seed and acceptance thresholds as the preceding vocal-guard catalogue protocol. The 19 artists reserved for a subsequent independent assessment remain outside these four groups.
