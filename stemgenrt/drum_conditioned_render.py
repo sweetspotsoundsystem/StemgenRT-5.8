@@ -141,9 +141,11 @@ def main():
         if arm not in stereo.ARMS:cli.error("Select tied or mid_side stereo gain")
         load=lambda:(teacher_gain(p,"cuda"),stereo.load(p,a.checkpoint,a.checkpoint_sha256,a.plan_sha256)[arm])
         render=lambda peers,w,x:stereo.render(peers,w,"cuda",x[0],shrink.source(stereo.previous(p),peers),x[1])
-    elif p["schema"] in ("parallel-vocal-regret-training-v1","accompaniment-invariant-vocals-v1","continued-accompaniment-vocals-v1","remix-vocal-layer-training-v1","commercial-remix-domain-training-v1","dual-domain-vocal-guard-v1"):
+    elif p["schema"] in ("parallel-vocal-regret-training-v1","accompaniment-invariant-vocals-v1","continued-accompaniment-vocals-v1","remix-vocal-layer-training-v1","commercial-remix-domain-training-v1","dual-domain-vocal-guard-v1","balanced-residual-vocal-target-v1"):
         from . import parallel_residual_vocals as early
-        if p["schema"]=="dual-domain-vocal-guard-v1":
+        if p["schema"]=="balanced-residual-vocal-target-v1":
+            from . import balanced_residual_vocal_target as trained
+        elif p["schema"]=="dual-domain-vocal-guard-v1":
             from . import dual_domain_vocal_guard as trained
         elif p["schema"]=="commercial-remix-domain-training-v1":
             from . import commercial_remix_domain_training as trained
