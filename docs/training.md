@@ -1187,3 +1187,8 @@ The offset-vocal student learns the joint-remix model's vocal average over origi
 The released offline generalist uses three aligned renders at offsets 0, 43 and 85 samples. The training-only sample-origin screen keeps the same trained graphs and compares the released weights with equal thirds and finite-window inverse-variance weights. The adaptive rule estimates each replica's error power from pairwise stereo waveform differences over 2,048 samples per stem. It updates the weights every 512 samples and interpolates between updates. Both approaches derive Other from the physical input and the three estimated instruments.
 
 The `stemgenrt.sample_origin_screen` module provides the registered GPU score, exact replay and artist-level report. `stemgenrt.sample_origin_consensus.separated_views` runs the same three passes with a mixture-only separator. The playback entry point accepts the authenticated ensemble method from a qualified model bundle.
+
+
+## Reachable vocal target under the native fifth-call bounds
+
+The `stemgenrt.native_vocal_reachability` training-only diagnostic uses the verified 0/43/85-sample ensemble to construct an ideal raw vocal correction. It divides the difference from the frozen first-stage vocal by the native gain and shrinkage, then runs that correction through the actual two-ball projection and float32 output path. Drums and Bass stay fixed in all comparisons. The score and replay stages require the registered GPU. The artist report measures how much teacher displacement survives the native constraints, along with physical vocal, residual Other and intervention errors. The ideal correction requires the offline teacher and is used only to assess possible student supervision.
