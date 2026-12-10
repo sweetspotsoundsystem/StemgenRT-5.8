@@ -1198,3 +1198,9 @@ The `stemgenrt.native_vocal_reachability` training-only diagnostic uses the veri
 Given the original single-pass Drums and Bass, the vocal waveform that minimizes the combined squared distance to the offline Vocals and Other is the offline vocal plus half the change in summed Drums and Bass. The training diagnostic compares that target with a vocal-only target on identical audio. Both pass through the existing fifth call's projection and shrinkage. Only the three-pass teacher and the original separation enter the target calculation.
 
 Run `python -m stemgenrt.rhythm_compensated_vocal_target` in `score`, `replay` and `report` order with the registered `--plan`, `--sha256` and `--output`. Acoustic measurement and replay use the registered CUDA device. The report gives each artist equal weight within each domain and preserves the vocal solo and mute results. This diagnostic makes zero optimizer updates and requires the offline teacher.
+
+### Comparing two and three sample origins
+
+The two-pass separator averages the original prediction with one prediction on audio preceded by 64 zero samples. It removes the lead, averages Drums, Bass and Vocals, and derives Other from the dry mixture. Use `stemgenrt.half_hop_ensemble.views(wave, separate, compare_released=False)` to run exactly two model calls. The optional comparison also renders the established 43- and 85-sample origins and shares the original prediction.
+
+The GPU study runs `python -m stemgenrt.half_hop_screen` with `score`, `replay` and `report` and the registered plan, digest and output directory. It scores natural audio, isolated vocals and muted vocals, then gives each artist equal weight. It measures the paired excess over 70% of the three-pass gain and reports the two-excerpt subset separately. The pilot uses frozen weights and makes no optimizer updates.

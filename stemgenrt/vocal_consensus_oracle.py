@@ -44,7 +44,7 @@ def exclusions(plans):
     return occupied
 
 
-def fresh_panel(songs, occupied, seed, clip_length=CLIP, context=0):
+def fresh_panel(songs, occupied, seed, clip_length=CLIP, context=0, *, allow_single=False):
     """Take two disjoint training-only tiles per artist from the free intervals."""
     if clip_length < 128 or clip_length % 128 or context < 0 or context >= clip_length or context % 128 or len({v["id"] for v in songs}) != len(songs):
         raise ValueError("Expected distinct songs and an integral number of hops")
@@ -69,7 +69,10 @@ def fresh_panel(songs, occupied, seed, clip_length=CLIP, context=0):
             return a["id"]!=b["id"] or abs(a["offset"]-b["offset"])>=clip_length
         pair = next(((a,b) for i,a in enumerate(ranked) for b in ranked[i+1:] if compatible(a,b)), None)
         if pair is None:
-            excluded.append(dict(root=root, artist=artist, available=len(choices)))
+            if allow_single and ranked:
+                rows.append(ranked[0])
+            else:
+                excluded.append(dict(root=root, artist=artist, available=len(choices)))
         else:
             rows.extend(pair)
     return rows, excluded
