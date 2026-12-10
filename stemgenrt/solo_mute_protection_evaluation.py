@@ -86,25 +86,34 @@ def artist(cuts,a,b):
     return scores
 
 
-def table(docs,seed,equal):
-    grouped=defaultdict(list);totals=dict(blocks=0,changed_blocks=0,all_physical_blocks=0,source_inequalities=0,violations=0)
+def certificate_counts(docs, key="certificate"):
+    totals = dict(blocks=0, changed_blocks=0, all_physical_blocks=0, source_inequalities=0, violations=0)
+    for row in docs:
+        for cut in row["cuts"]:
+            for kind, view in cut["views"].items():
+                certificate = view[key]
+                totals["all_physical_blocks"] += certificate["blocks"]
+                for name in ("source_inequalities", "violations"):
+                    totals[name] += certificate[name]
+                if kind == "natural":
+                    for name in ("blocks", "changed_blocks"):
+                        totals[name] += certificate[name]
+    return totals
+
+
+def table(docs,seed,equal,*,pairs=PAIRS,protected_arm="protected",retained_fraction=.5):
+    grouped=defaultdict(list)
     for row in docs:
         group=row["item"]["root"];cuts=row["cuts"]
-        results={a+"_vs_"+b:artist(cuts,a,b) for a,b in PAIRS}
-        p,r=[results[k]["four_stems"] for k in ("protected_vs_released","raw_vs_released")]
-        results["gain_retention"]={"four_stems":p-.5*r if p is not None and r is not None else None}
+        results={a+"_vs_"+b:artist(cuts,a,b) for a,b in pairs}
+        p,r=[results[k]["four_stems"] for k in (protected_arm+"_vs_released","raw_vs_released")]
+        results["gain_retention"]={"four_stems":p-retained_fraction*r if p is not None and r is not None else None}
         grouped[group].append(results)
-        for cut in cuts:
-            for k,v in cut["views"].items():
-                c=v["certificate"];totals["all_physical_blocks"]+=c["blocks"]
-                for f in ("source_inequalities","violations"):totals[f]+=c[f]
-                if k=="natural":
-                    for f in ("blocks","changed_blocks"):totals[f]+=c[f]
     summaries={}
     first=next(iter(grouped.values()))[0]
     for pair,metrics in first.items():
         summaries[pair]={k:interval({g:[v[pair][k] for v in vals if v[pair][k] is not None] for g,vals in grouped.items()},seed,equal) for k in metrics}
-    return summaries,totals
+    return summaries,certificate_counts(docs)
 
 
 def requirements(t,c):
