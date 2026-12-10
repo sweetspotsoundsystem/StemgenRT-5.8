@@ -36,7 +36,7 @@ def stream(host,wave):
     return out
 
 
-def separate(source, destination, manifest_path, expected_sha256):
+def separate(source, destination, manifest_path, expected_sha256, *, correction=None):
     """Run an offline mode identified by an authenticated model bundle."""
     import soundfile as sf
     import torch
@@ -62,7 +62,10 @@ def separate(source, destination, manifest_path, expected_sha256):
         mix=audio.read(dtype="float32",always_2d=True).T.copy()
     knots=torch.tensor(manifest["correction_knots"],dtype=torch.float64)
     with torch.inference_mode(), ParallelSession.from_graphs(graphs,manifest["bass_gain"],knots,cfg["origin_key"],cfg["provenance"],refine_roundoff=True) as host:
-        if mode in ("uniform","adaptive"):
+        if correction is not None:
+            correction.reset()
+            stems=correction.process(mix,stream(host,mix))
+        elif mode in ("uniform","adaptive"):
             from .sample_origin_consensus import separated_views
             stems=separated_views(mix,lambda w:stream(host,w),(mode,))[mode]
         else:
