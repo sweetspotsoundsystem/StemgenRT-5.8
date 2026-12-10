@@ -36,12 +36,14 @@ def stream(host,wave):
     return out
 
 
-def separate(source, destination, manifest_path, expected_sha256, *, correction=None):
+def separate(source, destination, manifest_path, expected_sha256, *, correction=None, whole_track=None):
     """Run an offline mode identified by an authenticated model bundle."""
     import soundfile as sf
     import torch
     from .parallel_residual_vocals import ParallelSession
 
+    if correction is not None and whole_track is not None:
+        raise ValueError("Choose a single playback processor")
     manifest_path=Path(manifest_path);dest=Path(destination)
     if dest.exists() or dest.is_symlink():raise FileExistsError(f"Choose a new output directory. {dest} already exists")
     with manifest_path.open("rb") as f:
@@ -62,7 +64,10 @@ def separate(source, destination, manifest_path, expected_sha256, *, correction=
         mix=audio.read(dtype="float32",always_2d=True).T.copy()
     knots=torch.tensor(manifest["correction_knots"],dtype=torch.float64)
     with torch.inference_mode(), ParallelSession.from_graphs(graphs,manifest["bass_gain"],knots,cfg["origin_key"],cfg["provenance"],refine_roundoff=True) as host:
-        if correction is not None:
+        if whole_track is not None:
+            from .rate_shift_ensemble import checked_render
+            stems=checked_render(mix,lambda dry:whole_track(dry,lambda w:stream(host,w)))
+        elif correction is not None:
             correction.reset()
             stems=correction.process(mix,stream(host,mix))
         elif mode in ("uniform","adaptive"):
