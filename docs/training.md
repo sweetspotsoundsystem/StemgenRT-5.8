@@ -1204,3 +1204,11 @@ Run `python -m stemgenrt.rhythm_compensated_vocal_target` in `score`, `replay` a
 The two-pass separator averages the original prediction with one prediction on audio preceded by 64 zero samples. It removes the lead, averages Drums, Bass and Vocals, and derives Other from the dry mixture. Use `stemgenrt.half_hop_ensemble.views(wave, separate, compare_released=False)` to run exactly two model calls. The optional comparison also renders the established 43- and 85-sample origins and shares the original prediction.
 
 The GPU study runs `python -m stemgenrt.half_hop_screen` with `score`, `replay` and `report` and the registered plan, digest and output directory. It scores natural audio, isolated vocals and muted vocals, then gives each artist equal weight. It measures the paired excess over 70% of the three-pass gain and reports the two-excerpt subset separately. The pilot uses frozen weights and makes no optimizer updates.
+
+### Causal sample-phase FIR distillation
+
+The matched FIRs use the stereo mixture and three original stem estimates, sharing coefficients between left and right. The control has 35 causal taps. The periodic filter uses lags 0, 1, 2, 4 and 8 with a constant plus three sine and cosine pairs over the 128-sample hop. Each bank has 420 learned numbers across Drums, Bass and Vocals. Other closes the dry mixture. No additional neural pass is needed during playback.
+
+Fit with `python -m stemgenrt.sample_phase_fir_training fit` and the registered `--plan`, `--sha256` and `--output`. Every sufficient statistic and both ridge solves are computed on the registered GPU. The atomic checkpoint resumes at the last completed artist. Run `replay` to reproduce every training statistic and coefficient, followed by `score` and `report`. The fit blends the three-pass teacher with physical stem supervision and gives training artists equal weight within each domain.
+
+The fitted `endpoint.json` contains both banks. For research playback, `python -m stemgenrt.sample_phase_fir_playback` accepts the endpoint and its digest, the plan digest, a verified offline bundle manifest and its digest, the arm, the input audio and the output directory. The FIR supports partial chunks and resets with the native stream. Release decisions require held-artist and complete-song confirmation.
