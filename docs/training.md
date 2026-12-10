@@ -1192,3 +1192,9 @@ The `stemgenrt.sample_origin_screen` module provides the registered GPU score, e
 ## Reachable vocal target under the native fifth-call bounds
 
 The `stemgenrt.native_vocal_reachability` training-only diagnostic uses the verified 0/43/85-sample ensemble to construct an ideal raw vocal correction. It divides the difference from the frozen first-stage vocal by the native gain and shrinkage, then runs that correction through the actual two-ball projection and float32 output path. Drums and Bass stay fixed in all comparisons. The score and replay stages require the registered GPU. The artist report measures how much teacher displacement survives the native constraints, along with physical vocal, residual Other and intervention errors. The ideal correction requires the offline teacher and is used only to assess possible student supervision.
+
+### Testing the vocal target with fixed rhythm stems
+
+Given the original single-pass Drums and Bass, the vocal waveform that minimizes the combined squared distance to the offline Vocals and Other is the offline vocal plus half the change in summed Drums and Bass. The training diagnostic compares that target with a vocal-only target on identical audio. Both pass through the existing fifth call's projection and shrinkage. Only the three-pass teacher and the original separation enter the target calculation.
+
+Run `python -m stemgenrt.rhythm_compensated_vocal_target` in `score`, `replay` and `report` order with the registered `--plan`, `--sha256` and `--output`. Acoustic measurement and replay use the registered CUDA device. The report gives each artist equal weight within each domain and preserves the vocal solo and mute results. This diagnostic makes zero optimizer updates and requires the offline teacher.
