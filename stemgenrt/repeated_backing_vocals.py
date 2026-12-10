@@ -104,7 +104,9 @@ class Passages:
                 indices=(ids[group,j]*GRID+frame%GRID).clamp_max(self.frames-1)
                 other=self.spectrum(slice(3,4),indices)[0]
                 donors.append((other.real.square()+other.imag.square()).mean(0).sqrt()*scale[group,j,None])
-            predicted=torch.stack(donors).median(0).values
+            first,second,third=donors
+            # Only the median value is needed. CUDA's indexed median disallows deterministic execution.
+            predicted=torch.maximum(torch.minimum(first,second),torch.minimum(torch.maximum(first,second),third))
             limit=.25*torch.minimum(mag[0],mag[1])
             difference=(mag[1]-predicted).clamp(-limit,limit)*gate[group,None]
             residual=current.sum(0);rmag=(residual.real.square()+residual.imag.square()).mean(0).sqrt()
