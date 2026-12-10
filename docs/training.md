@@ -1180,3 +1180,10 @@ Run `score --panel studio`, `score --panel commercial`, `score --panel external`
 The offset-vocal student learns the joint-remix model's vocal average over original sample origins 0, 43 and 85. The matched student learns the same teacher on its original sample grid. Both see identical natural, cross-artist remix and solo/mute audio. Their objectives put 75% weight on normalized teacher waveform error and 25% on physical Vocals and residual Other supervision. Only the final local recurrent layer, final global recurrent layer and mask heads in the fifth vocal specialist receive optimizer updates.
 
 `python -m stemgenrt.offset_vocal_distillation` provides `fit`, `replay`, `score --panel development`, `score --panel transfer`, `score --panel reference_level`, `score --panel commercial`, `report` and `export`. Each command uses the registered plan, SHA-256 and records directory. The two arms receive 512 GPU updates each and replay the second update from the saved first checkpoint. The plan ties the student to the physically verified offline teacher. Evaluation and streaming export retain the original five native calls, exact residual Other and 256-sample alignment.
+
+
+## Sample-origin ensemble weighting
+
+The released offline generalist uses three aligned renders at offsets 0, 43 and 85 samples. The training-only sample-origin screen keeps the same trained graphs and compares the released weights with equal thirds and finite-window inverse-variance weights. The adaptive rule estimates each replica's error power from pairwise stereo waveform differences over 2,048 samples per stem. It updates the weights every 512 samples and interpolates between updates. Both approaches derive Other from the physical input and the three estimated instruments.
+
+The `stemgenrt.sample_origin_screen` module provides the registered GPU score, exact replay and artist-level report. `stemgenrt.sample_origin_consensus.separated_views` runs the same three passes with a mixture-only separator. The playback entry point accepts the authenticated ensemble method from a qualified model bundle.

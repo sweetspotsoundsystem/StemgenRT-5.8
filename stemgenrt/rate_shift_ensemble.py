@@ -43,6 +43,22 @@ def change_rate(samples, up, down):
     return output
 
 
+def checked_mix(mix):
+    mix = np.asarray(mix)
+    if mix.dtype != np.float32 or mix.ndim != 2 or mix.shape[0] != 2 or not mix.shape[-1] or not np.isfinite(mix).all():
+        raise ValueError("Expected finite stereo float32 audio with at least one frame")
+    return mix
+
+
+def checked_render(wave, separate):
+    y = np.asarray(separate(np.ascontiguousarray(wave)))
+    if y.shape != (4, *wave.shape) or y.dtype != np.float32 or not np.isfinite(y).all():
+        raise ValueError("Separator returned invalid physical stems")
+    if not np.array_equal(y[3], wave - ((y[0] + y[1]) + y[2])):
+        raise ValueError("Separator returned inconsistent residual Other")
+    return y
+
+
 def offline_views(mix, separate, modes=("rate", "offset")):
     """Compare fixed ensembles using a reset, mixture-only separator on each member.
 
@@ -50,21 +66,11 @@ def offline_views(mix, separate, modes=("rate", "offset")):
     Vocals and residual Other with shape (4, 2, frames). The two optional ensembles
     share a single run on the original waveform.
     """
-    mix = np.asarray(mix)
-    if mix.dtype != np.float32 or mix.ndim != 2 or mix.shape[0] != 2 or not mix.shape[-1] or not np.isfinite(mix).all():
-        raise ValueError("Expected finite stereo float32 audio with at least one frame")
+    mix = checked_mix(mix)
     if not modes or not set(modes) <= {"rate", "offset"} or len(set(modes)) != len(modes):
         raise ValueError("Choose unique rate or offset ensembles")
 
-    def apply(wave):
-        y = np.asarray(separate(np.ascontiguousarray(wave)))
-        if y.shape != (4, *wave.shape) or y.dtype != np.float32 or not np.isfinite(y).all():
-            raise ValueError("Separator returned invalid physical stems")
-        if not np.array_equal(y[3], wave - ((y[0] + y[1]) + y[2])):
-            raise ValueError("Separator returned inconsistent residual Other")
-        return y
-
-    base = apply(mix)
+    base = checked_render(mix, separate)
     result = {"original": base}
     frames = mix.shape[-1]
     for mode in modes:
@@ -72,7 +78,7 @@ def offline_views(mix, separate, modes=("rate", "offset")):
         if mode == "rate":
             for up, down in RATES:
                 encoded = change_rate(mix, up, down)
-                warped_stems = apply(encoded)[:3]
+                warped_stems = checked_render(encoded, separate)[:3]
                 # Only pull back the separator's change. A round trip of the dry
                 # estimates would independently filter their high frequencies.
                 difference = warped_stems - change_rate(base[:3], up, down)
@@ -80,7 +86,7 @@ def offline_views(mix, separate, modes=("rate", "offset")):
         else:
             for shift in OFFSETS:
                 shifted = np.pad(mix, ((0, 0), (shift, 0)))
-                aligned = apply(shifted)[:3, :, shift:]
+                aligned = checked_render(shifted, separate)[:3, :, shift:]
                 instruments += .25 * (aligned.astype(np.float64) - base[:3])
         drums, bass, vocals = instruments.astype(np.float32)
         result[mode] = np.stack((drums, bass, vocals, mix - ((drums + bass) + vocals)))

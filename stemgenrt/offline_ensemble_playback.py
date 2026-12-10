@@ -48,7 +48,7 @@ def separate(source, destination, manifest_path, expected_sha256):
         if file_digest(f,"sha256").hexdigest()!=expected_sha256:raise ValueError("Changed bundle manifest")
     manifest=json.loads(manifest_path.read_bytes())
     recipe=manifest["offline_ensemble"];mode=recipe["method"]
-    if mode not in ("rate","offset") or recipe["model"]!="remix" or not manifest["vocal_projection"]["refine_roundoff"]:
+    if mode not in ("rate","offset","uniform","adaptive") or recipe["model"]!="remix" or not manifest["vocal_projection"]["refine_roundoff"]:
         raise ValueError("Unknown offline ensemble or vocal projection")
     cfg=manifest["models"][recipe["model"]]
     graphs={}
@@ -62,7 +62,11 @@ def separate(source, destination, manifest_path, expected_sha256):
         mix=audio.read(dtype="float32",always_2d=True).T.copy()
     knots=torch.tensor(manifest["correction_knots"],dtype=torch.float64)
     with torch.inference_mode(), ParallelSession.from_graphs(graphs,manifest["bass_gain"],knots,cfg["origin_key"],cfg["provenance"],refine_roundoff=True) as host:
-        stems=offline_views(mix,lambda w:stream(host,w),(mode,))[mode]
+        if mode in ("uniform","adaptive"):
+            from .sample_origin_consensus import separated_views
+            stems=separated_views(mix,lambda w:stream(host,w),(mode,))[mode]
+        else:
+            stems=offline_views(mix,lambda w:stream(host,w),(mode,))[mode]
     dest.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent,prefix=".offline-stems-") as dirname:
         stage=Path(dirname);fmt="RF64" if mix.shape[-1]*8+1024>=2**32 else "WAV"

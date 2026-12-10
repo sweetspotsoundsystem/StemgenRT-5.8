@@ -25,6 +25,14 @@ def measure(plan, media, peers, donors, knots, device):
             or rule["offset_samples"] != list(ensemble.OFFSETS) or rule["tail_samples"] != TAIL
             or rule["score_start"] != SCORE_START or rule["seed"] != SEED):
         raise ValueError("Changed the registered physical renderer")
+    return measure_views(plan, media, peers, donors, knots, device, ensemble.offline_views, 15)
+
+
+@torch.inference_mode()
+def measure_views(plan, media, peers, donors, knots, device, combine, number_of_renders):
+    """Measure physical targets on the GPU with a supplied mixture-only ensemble."""
+    if torch.device(device).type != "cuda":
+        raise ValueError("Physical ensemble evaluation requires CUDA")
     schedule, expert = donors["joint"]
     def render(wave):
         return native.render(peers, torch.from_numpy(wave)[None], device, plan["teacher_gain"], expert, knots,
@@ -46,7 +54,7 @@ def measure(plan, media, peers, donors, knots, device):
             wave, truth = stems[v], alone
         else:
             wave, truth = media["mixture"] - stems[v], stems - alone
-        outputs = ensemble.offline_views(wave.numpy(), render)
+        outputs = combine(wave.numpy(), render)
         ref = truth[..., active].to(device=device, dtype=torch.float64)
         record = dict(mix_energy=energy(wave[..., active].to(device)), target_energy=energy(ref),
                       frames=ref.shape[-1], errors={}, source_sha256={}, additive={})
@@ -59,7 +67,7 @@ def measure(plan, media, peers, donors, knots, device):
             record["additive"][key] = True
         measurements[kind] = record
     return dict(views=measurements, scored_frames=clips.CLIP - SCORE_START - TAIL,
-                optimizer_updates=0, model="joint_remix", distinct_model_renders=15)
+                optimizer_updates=0, model="joint_remix", distinct_model_renders=number_of_renders)
 
 
 def artist_scores(rows, arm, reference):
