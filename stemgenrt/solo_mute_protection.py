@@ -40,8 +40,8 @@ def _certified(y, b, offsets, radii):
     return verified
 
 
-def project_blocks(dry, base, candidate):
-    """Use a stereo time block per row and four source-wise pairs of closed balls."""
+def _direction_and_limit(dry, base, candidate):
+    """Compute the mixture-consistent direction and its common energy limit."""
     b = base.double()
     offsets = (b, b - dry[:,None].double())
     radii = tuple(_energy(x) for x in offsets)
@@ -65,6 +65,12 @@ def project_blocks(dry, base, candidate):
         bound = torch.where(size > 0., numerator / size.clamp_min(1e-300), 1.).clamp(0.,1.)
         gain = torch.minimum(gain, bound.amin(1,keepdim=True))
     gain *= .99
+    return b, offsets, radii, delta, gain
+
+
+def project_blocks(dry, base, candidate):
+    """Use a stereo time block per row and four source-wise pairs of closed balls."""
+    b, offsets, radii, delta, gain = _direction_and_limit(dry, base, candidate)
     done = torch.zeros_like(gain, dtype=torch.bool)
     result = base.clone()
     for factor in FACTORS[:-1]:
@@ -80,9 +86,13 @@ def project_blocks(dry, base, candidate):
     return result, changed
 
 
-@torch.inference_mode()
 def protect(dry, released, candidate, *, block_samples=BLOCK):
     """Preserve the exact returned float32 mixture residual on every full and partial block."""
+    return _apply_blocks(dry, released, candidate, block_samples, project_blocks)
+
+
+@torch.inference_mode()
+def _apply_blocks(dry, released, candidate, block_samples, projector):
     if (dry.dtype != torch.float32 or released.dtype != torch.float32 or candidate.dtype != torch.float32
             or dry.ndim != 2 or dry.shape[0] != 2 or released.shape != (4,*dry.shape)
             or candidate.shape != released.shape or not dry.shape[-1] or dry.device != released.device or candidate.device != dry.device):
@@ -102,7 +112,7 @@ def protect(dry, released, candidate, *, block_samples=BLOCK):
         m = F.pad(dry[:,left:right],(0,pad)).reshape(2,-1,block_samples).permute(1,0,2)
         def blockify(a):
             return F.pad(a[...,left:right],(0,pad)).reshape(4,2,-1,block_samples).permute(2,0,1,3)
-        fixed, changed = project_blocks(m,blockify(released),blockify(candidate))
+        fixed, changed = projector(m,blockify(released),blockify(candidate))
         altered += int(changed.sum().item())
         total += len(changed)
         out[...,left:right] = fixed.permute(1,2,0,3).reshape(4,2,-1)[...,:right-left]
