@@ -81,7 +81,7 @@ def project_blocks(dry, base, candidate):
 
 
 @torch.inference_mode()
-def protect(dry, released, candidate):
+def protect(dry, released, candidate, *, block_samples=BLOCK):
     """Preserve the exact returned float32 mixture residual on every full and partial block."""
     if (dry.dtype != torch.float32 or released.dtype != torch.float32 or candidate.dtype != torch.float32
             or dry.ndim != 2 or dry.shape[0] != 2 or released.shape != (4,*dry.shape)
@@ -90,15 +90,18 @@ def protect(dry, released, candidate):
     for x in (released,candidate):
         if not torch.isfinite(x).all() or not torch.equal(x[3],dry-((x[0]+x[1])+x[2])):
             raise ValueError("Input estimate does not close to the dry signal")
+    if not isinstance(block_samples,int) or block_samples<1:
+        raise ValueError("Choose a positive stereo block length")
+    batch_size = min(BATCH, max(1, BATCH * BLOCK // block_samples)) * block_samples
     n = dry.shape[1]
     out = torch.empty_like(released)
     altered = total = 0
-    for left in range(0,n,BATCH*BLOCK):
-        right = min(n,left+BATCH*BLOCK)
-        pad = -(right-left) % BLOCK
-        m = F.pad(dry[:,left:right],(0,pad)).reshape(2,-1,BLOCK).permute(1,0,2)
+    for left in range(0,n,batch_size):
+        right = min(n,left+batch_size)
+        pad = -(right-left) % block_samples
+        m = F.pad(dry[:,left:right],(0,pad)).reshape(2,-1,block_samples).permute(1,0,2)
         def blockify(a):
-            return F.pad(a[...,left:right],(0,pad)).reshape(4,2,-1,BLOCK).permute(2,0,1,3)
+            return F.pad(a[...,left:right],(0,pad)).reshape(4,2,-1,block_samples).permute(2,0,1,3)
         fixed, changed = project_blocks(m,blockify(released),blockify(candidate))
         altered += int(changed.sum().item())
         total += len(changed)
@@ -112,9 +115,9 @@ def half(dry,base,raw):
     return torch.stack((d,b,v,dry-((d+b)+v)))
 
 
-def render_fitted(wave,separator,weights):
+def render_fitted(wave,separator,weights,*,block_samples=BLOCK):
     from . import reverse_context_fusion as fusion
     base,extra=fusion.passes(wave,separator,("reverse",))
     raw=fusion.blend(wave,base,extra["reverse"],weights)
-    out,_=protect(torch.from_numpy(np.asarray(wave)),torch.from_numpy(base),torch.from_numpy(raw))
+    out,_=protect(torch.from_numpy(np.asarray(wave)),torch.from_numpy(base),torch.from_numpy(raw),block_samples=block_samples)
     return out.numpy()

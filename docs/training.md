@@ -1240,3 +1240,9 @@ A frozen four-pass candidate can be projected relative to the released three-pas
 The processor performs 48 Dykstra cycles across mixture consistency and the two sets of source energy bounds, then analytically limits the correction along the resulting direction. It checks all eight inequalities on the actual returned float32 stems after reconstructing Other. It tries smaller common corrections if necessary and uses the released block whenever it cannot certify a change. This leaves the measured effect on ordinary music as an empirical question.
 
 The frozen coefficients come from the CUDA training and recovery in `stemgenrt.reverse_context_fusion_training`. Run `python -m stemgenrt.solo_mute_protection_evaluation score --plan PLAN --sha256 DIGEST --output DIR` to measure the registered physical panels, followed by `replay` and `report`. Use `python -m stemgenrt.solo_mute_protection_playback --help` for the WAV command. No additional parameters are trained for this projection.
+
+## Comparing the duration of solo and mute protection
+
+The phrase-scale experiment applies those frozen coefficients to the same four separator passes and compares protection over 1,024 or 65,536 stereo samples. Both versions check all eight error bounds on the returned waveforms. Longer intervals allow energy to move between nearby notes. Each held excerpt contains two full long intervals surrounded by equal past and future context. The registered inputs include the natural mixture and a separate recording for each physically soloed or removed stem.
+
+Run `python -m stemgenrt.phrase_protection_evaluation score --plan PLAN --sha256 DIGEST --output DIR`, then run `replay` on the registered GPU and `report` for paired artist estimates. Both durations use the same CUDA-trained endpoint. The playback command is `python -m stemgenrt.phrase_protection_playback --help`.
