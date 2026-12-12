@@ -1772,3 +1772,72 @@ fixed matched-level rule with the original and ordinary adapted controls.
 It separately requires reduction on real endings and preservation of
 real quiet continuations. This evaluation has no training updates, uses
 the same causal release implementation and makes no change to playback.
+
+### Comparing native playback on complete recordings
+
+The offline comparison can prepare one native input while a single CUDA
+owner continues to score the registered recordings. It uses the unchanged
+four-stream replay only after the complete recorded comparisons and timing
+decision have been independently verified. The original song files, targets,
+enrollment order within each catalogue, fitted gains, and selection criteria
+stay fixed. The first commercial and external recordings are scored first so
+the native checks can start as soon as their inputs are available.
+
+Run the timing trial and the scoring command in a supervised process group.
+The local plan binds the approved replay, the original recording experiment,
+the pilot outputs and the executable source. A list of host CPU numbers can
+reserve separate cores for playback on Linux. Keep the native evidence
+directory separate from the original song records.
+
+```bash
+python -m stemgenrt.catalogue_native_check trial --plan PLAN --sha256 DIGEST --output DIRECTORY
+# Check the saved records independently and record the proof before scoring.
+python -m stemgenrt.catalogue_native_check score --plan PLAN --sha256 DIGEST --output DIRECTORY \
+    --proof CHECKED_TIMING --proof-sha256 CHECKED_DIGEST
+```
+
+The timing trial keeps the previous four streams and replays two more fixed
+operations. One graph runs the per-hop Vocal correction on full blocks,
+including its float32 feasibility tests and the 18 fallback steps. A second
+runs both protection rules, checks the returned residuals and accumulates
+the five systems' errors. The FFT inputs and the ordering of the float64
+block sums stay fixed. Nonstandard tails use the original projections.
+The first two full calls to each graph must match the original operation
+byte for byte.
+
+Compare both schedules in alternating order over six registered passages.
+Require the same complete channel hashes, signal powers, target errors and
+certificates as the original full-precision implementation, including on a
+warmup with a partial hop. Require a median paired speedup of at least 1.10×
+and wins on at least four passages to try the extra graphs on ten complete
+inputs. A slower schedule leaves the approved four-stream method selected.
+A waveform mismatch or a failed worker stops the experiment.
+
+The independent verifier rechecks the pass counts, durations, arguments,
+original recordings and 400 full channel hashes for the new schedule. The
+proof binds the plan, verifier source, result digest, selection and actual
+number of complete channel checks. The scorer recomputes the decision and
+checks those hashes again. Each new recording names the chosen execution
+plan and proof. The native comparison repeats CUDA playback with the
+previous four-stream method and the original reductions.
+
+Each native comparison uses four CUDA-hidden processes and the same frozen
+ONNX sessions, one per origin. Each stream starts from reset, keeps all
+128-sample hops in order and includes the final partial hop and both flush
+hops. Transfer float32 audio in memory, check the requested sample order,
+then use the original averaging, reverse fusion and both protection rules.
+Each 1,024-sample block, including each short tail, must satisfy all eight
+distance bounds. Compare three fixed clips against serial native stereo
+hashes and repeat all nine full physical inputs for the first recording in
+each catalogue. The repeated CUDA channel digests, errors, signal powers and
+certificates must match the original entries exactly.
+
+Count every sample for which the absolute difference from CUDA exceeds
+`2e-5 + 2e-4 * abs(cuda)`. Original, three-origin, raw reverse and inward
+outputs must all have zero exceptions. Report the legacy guard separately.
+A valid audit may record a numerical failure. Retain each completed record
+and verify its source and recording hashes before reusing it. Stop the
+process group if a worker fails. Resume only after explicit approval and
+validation of the preserved inputs. This procedure runs no fitting or
+optimizer steps. It measures offline waveform agreement and cannot establish
+causal latency, listening quality or a model release.
