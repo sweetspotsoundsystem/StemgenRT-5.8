@@ -1640,3 +1640,47 @@ separate reference probe uses true stems to construct the coded audio only
 after computing every mixture-only output. No reference probe enters
 `separate`. This diagnostic performs no optimizer or calibration updates.
 It provides no evidence of quality on unseen songs or of live playback cost.
+
+## Complete-song replay on a single CUDA device
+
+The original command `python -m stemgenrt.inward_protected_full_songs score
+--panel studio --plan PLAN --sha256 DIGEST --output DIR` keeps every completed
+physical intervention and full recording. Use `commercial` and `external` for
+the other panels and `report` without a panel for the final table.
+
+`stemgenrt.offline_replay_evaluation` evaluates execution schedules for that
+same frozen comparison. Run its `score` and `report` stages with `--plan PLAN
+--sha256 DIGEST --output EVIDENCE` using the separate replay plan. The first
+stage requires the original CUDA runtime. The second reads completed records.
+No model weights, gains, update rules, targets, offsets, or protection windows
+are estimated or changed.
+
+The serial schedule captures each fixed 32,768-sample specialist call.
+The other schedules retain each original network batch and use two or four
+CUDA streams in one host process. Every stream has separate recurrent state,
+input and output storage. The packed option uses private read-only model
+copies and verifies that each parameter and buffer is bit-identical after
+GRU storage compaction. The original prime and nonstandard final blocks stay
+on their original paths. The first two full blocks of every captured network
+must match the full original response and state. The two 1,024-sample guards
+share their common projection. Both final outputs must meet their own bounds.
+
+The timing comparison includes the original control and all replay schedules
+on six registered inputs. It requires identical hashes of both channels and
+all four stems from each of the five renderers, matching energy sums and the
+same counts of changed and protected blocks. The fastest eligible schedule
+must then reproduce ten complete physical performances on two recordings.
+A speed ratio below 1.2, a changed output or an incomplete record prevents the
+replay from qualifying for continued evaluation.
+
+For verified continuation only, use `python -m stemgenrt.continue_full_songs
+--plan PLAN --sha256 DIGEST --evidence EVIDENCE --proof RECEIPT
+--proof-sha256 RECEIPT_DIGEST --panel PANEL --first FIRST --until END`.
+Indices are zero-based and the end is exclusive. The command locks the
+original recording directory. Each new record includes the original
+scientific plan, the implementation plan and the independent verification
+digest. Every new unaltered recording also has to match all eight prior
+stereo waveform hashes for the original and three-origin renderers. The
+guarded and unguarded three-origin plus reverse systems keep their own
+per-channel hashes. This measures offline research throughput. No streaming
+callback, export or deployment claim follows from a timing result.
