@@ -2045,3 +2045,49 @@ samples breaking ties. Local waveforms stay outside the source distribution.
 This diagnostic makes no optimizer updates or changes to inference. The
 standard numerical tolerance still applies. A matching total of exceptions
 alone cannot establish that two stages differ on the same samples.
+
+## Recovering a rejected four-stem correction
+
+The optional `residual_rounding.protect` processor checks the original five
+attempts on 1,024-frame stereo blocks. It returns each successful proposal
+unchanged. If all five fail, rounding slightly differently may avoid dropping
+the entire correction. The processor forms the energy gradients for the
+violated constraints at the first rounded proposal. Increasing a foreground
+sample decreases the corresponding Other sample, so the direction includes
+both contributions. The first recovery attempt moves each foreground
+coordinate by one representable float32 step in that direction.
+
+Very quiet foreground estimates can move while subtraction still returns
+the same Other. The second attempt shares the opposite of a single step in
+Other across the three foreground stems. Both attempts reconstruct Other
+from the original mixture, then verify all eight energy inequalities on the
+rounded result. If neither passes, the three-pass estimate is returned.
+
+### Numerical evaluation
+
+`rounding_evaluation` uses the same training data definitions, frozen
+checkpoints, objectives, recovery code and reverse filter as the preceding
+study. There is no optimizer update or new fit. The optional processor
+does not change the default renderer.
+
+Run the `intervals` stage first on the authenticated local observations from
+the paired playback diagnostic. The previous protected output must be
+reproduced before assessing the proposed adjustment. The original
+studio Vocal solo must show the recorded failure after protection, with
+clean three-pass and raw four-pass inputs. The repaired output must pass
+on every selected sample of that case. Record any separate disagreements
+in the earlier separator.
+
+The `complete` stage additionally requires the independent interval receipt
+and fresh native replay controls. Prepare each physical input with
+`native_controls` under hidden CUDA, in the order specified by `CASES`.
+Use `transfer` to supply those controls to the separate CUDA process in
+the order specified by `REPLAY`. Each bank must match the earlier native
+outputs. An interrupted comparison never authorizes a restart.
+
+The check covers two studio inputs and two commercial solo conditions.
+The latter were set aside before examining the diagnostic intervals.
+Every previously accepted block must remain unchanged. Every output must
+close exactly to the mixture, meet both energy bounds on each stem and
+pass the existing sample tolerance. A numerical result on these selected
+conditions cannot establish separation quality, generalization or audibility.
