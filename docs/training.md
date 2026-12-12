@@ -1532,3 +1532,82 @@ of individual high-band ratios in dB and the ratio of pooled errors.
 The screen also compares each variant directly with the standard protected
 output on the same excerpts. These measurements establish neither
 perceptual quality nor real-time performance.
+
+## Causal release after a Vocal level drop
+
+The `vocal_release` study reuses the two trained update-gate models from
+`vocal_gate_training`. Recovery and deployment load the verified endpoint
+and folded parameters through that same training code. No weights change.
+It compares six protected transfers with the three original streams on
+the exact same natural recordings, solos, mutes, stops and quiet passages.
+The earlier input hashes and error energies must reproduce on every view.
+Reusing this panel isolates the playback rule. A positive result would
+still need confirmation on new material.
+
+The detector compares the Vocal fraction of stereo energy over the eight
+most recent hops with the largest earlier fraction over 224 positions.
+That earlier range ends eight hops back. The weight starts to open when
+the recent fraction drops below half the earlier peak. It fully opens
+below one tenth if the earlier fraction reached 0.10. Earlier fractions
+below 0.02 keep the control off. No event label or future audio enters
+this computation.
+
+Compare the complete change from each adapted model with the same change
+weighted by that detector. Two controls apply the detector to a reduction
+of the original Vocal alone. One uses the adapted model’s RMS ratio,
+capped at unity. The other uses half the original amplitude and needs no
+second Vocal pass. Each proposal is protected between Vocals and Other
+on the current physical hop. Drums and Bass stay fixed. The projection
+checks both distances on the returned float32 signal and preserves the
+exact dry residual.
+
+Call `vocal_release.render` after priming the specialists. It expects the
+aligned dry input, original Drums plus Bass, original Vocal, candidate
+Vocal and a mode. Use `None` for the candidate in `half_drop`. Start with
+an empty detector state and carry each returned state to the next block.
+Pass complete hops except for the final call, which accepts the actual
+remaining samples. Discard state at the end of each recording.
+
+Run `python -m stemgenrt.vocal_release_evaluation` with `score` and then
+`report`, each with `--plan`, `--sha256` and `--output`. The primary rule
+requires a lower stopped Vocal error than the parent and the matched
+ordinary adaptation. Also check ordinary music, quiet singing, residual
+Other and each eligible isolated or missing source. A half-second metric
+can end inside a hop. Its change is measured separately from the
+full-hop constraints.
+
+## Longer offline rhythm adjustments
+
+The `offline_rhythm` comparison changes the region used to limit each
+Drums or Bass transfer. It uses 4,096 samples at a time, about 93 ms of
+audio. The original hop control uses 128 samples. A guarantee for a
+complete offline block says nothing about every shorter interval inside it.
+These offline variants do not meet the original streaming delay.
+
+For Bass, take DCT-I modes 0 through 46 on each 4,096-sample stereo
+block. The top center frequency is below 250 Hz. At the two endpoints,
+the even and odd coefficient sums must both vanish after normalization.
+Two fixed orthogonal reflections remove those components, leaving 45
+basis functions. They have zero endpoint value and slope. Since the
+endpoint samples are zero, the trapezoidal DCT inner product equals the
+ordinary sample inner product on this subspace. Protect each transfer in
+this basis, then enforce the distance tests on the final float32 signals.
+A shortened final block keeps the original Bass. The finite-block
+waveform can still have energy above 250 Hz.
+
+Compare the existing smooth one-hop rule on the unfiltered sum with
+four offline proposals. Use the earlier filtered sum, remove the
+preliminary low-pass, double the activity-dependent transfer weights
+without that filter, or retain the Drums change and move Bass halfway
+toward the joint Bass output. The primary comparison uses the stronger
+transfer on the five-call system. Every variant uses one extra frozen
+joint network. No weights or training schedules change.
+
+Run `python -m stemgenrt.offline_rhythm_evaluation` with `score` then
+`report`, each with `--plan`, `--sha256` and `--output`. The aligned
+evaluation interval comprises 48 complete blocks. Spectral and active
+window measurements use its first four seconds. The comparison checks
+the same individual artists against the unchanged parent and the short
+control, as well as physical solos, mutes, the historic isolated Drums
+case, and low, mid and high Bass errors. Development results alone do
+not establish listening quality or deployment readiness.
