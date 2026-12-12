@@ -1737,3 +1737,38 @@ sample count. The last partial hop leaves Bass unchanged. The graph alone
 only outputs proposals. Check guarded playback separately because small
 numerical differences can change an acceptance decision. This experiment
 does not update the released model or establish real-time performance.
+
+## Natural Vocal endings and quieter passages
+
+The frozen release control uses the paired Vocal model’s level to attenuate
+the original Vocal estimate after a fall in recent level. Its correction
+transfers energy between Vocals and Other while preserving the two rhythm
+outputs. It still requires the paired network. The reference track is used
+only to identify test conditions and compute scores.
+
+For an independent passage check, preassign a list of at most 1,024 allowed
+positions per recording in hash order. Choose the first position for ordinary
+mix, solo and mute measurements. On the same list, take the first eligible
+matched edit, genuine ending and genuine fade separately. The edited tests
+use a stopped and a quarter-amplitude continuation. The latter two natural
+conditions use the original stereo mixture and reference without editing.
+All conditions may share time. Each contributes at most once per artist
+and condition. Earlier development passages and fitting artists are excluded.
+
+The two reference measurements cover half a second before and after the
+transition with the same gap used by the edit test. A genuine ending loses
+at least 20 dB of Vocal power and leaves at most 1% of accompaniment power
+in the Vocal reference. A fade retains between 1/16 and 1/4 of the original
+power. The definition uses a level change, so an ending may retain audible
+reverberation. Score its Vocal error even if the remaining reference is silent.
+
+Run `python -m stemgenrt.vocal_endings_evaluation` with `score` followed
+by `report`, passing `--plan`, `--sha256` and `--output` to each invocation.
+The plan binds the previous Vocal training plan, frozen checkpoint and
+the reference-only selection in `vocal_endings_data`. Inference uses CUDA.
+After an interruption, the scorer checks saved identities and incomplete
+input hashes before proceeding on the same plan. The report compares the
+fixed matched-level rule with the original and ordinary adapted controls.
+It separately requires reduction on real endings and preservation of
+real quiet continuations. This evaluation has no training updates, uses
+the same causal release implementation and makes no change to playback.
