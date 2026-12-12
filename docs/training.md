@@ -1277,3 +1277,21 @@ reference-only diagnostic, which is unavailable during playback.
 All calculations use existing checkpoints. This study makes zero optimizer
 updates. Existing training, checkpoint recovery, data and export paths still
 apply to the parent models. No plugin or production inference setting changes.
+
+### Paired histories and GRU state interventions
+
+The diagnostic in `stemgenrt.recurrent_history_evaluation` takes `score` or
+`report` and the arguments `--plan`, `--sha256` and `--output`. It requires
+a registered paired-history plan, frozen independent specialist snapshots and
+the corresponding training recordings. One CUDA device renders each waveform.
+
+The same singer or instrument is present in one lead-in and absent in the
+other. Both continue with identical samples after a short transition. Once
+explicit analysis history has cleared, the experiment swaps local or global
+GRU states, then discards the first two emitted hops. An identical replay and
+a complete hidden-state transplant check which differences can be assigned
+to recurrent memory. The continuation contains either an actual stop or a
+quiet version of the target. Positive error differences mean that prior
+presence hurt the reconstruction. The hypothetical state from the paired
+recording is only available during evaluation. No training, model substitution
+or playback change is performed by this diagnostic.
