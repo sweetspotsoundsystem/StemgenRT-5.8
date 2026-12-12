@@ -1841,3 +1841,56 @@ process group if a worker fails. Resume only after explicit approval and
 validation of the preserved inputs. This procedure runs no fitting or
 optimizer steps. It measures offline waveform agreement and cannot establish
 causal latency, listening quality or a model release.
+
+## Comparing protection windows on fresh native audio
+
+The two frozen processors protect 65,536 or 1,024 samples at a time. Four
+calls of the same separator produce the released estimate and the raw
+estimate with backward context. The two processors receive identical inputs.
+The matching coefficient training and recovery code is in
+`stemgenrt.reverse_context_fusion_training`. No parameters are learned here.
+
+The challenge uses three artists in each of three catalogues. For each
+393,216-sample stereo excerpt, run the unmodified mixture, then a solo and a
+mute for each of the four stems. Score the middle 131,072 samples. Verify
+the exact residual, hashes of all four returned estimates and all protection
+bounds, including the outer context for the complete native waveform.
+
+For the original serial procedure, call
+`python -m stemgenrt.fresh_protection_challenge native --plan PLAN --sha256 DIGEST --group studio --output DIR`
+with CUDA hidden. Repeat for `commercial` and `external`. Use `paired` with the
+same numerical plan, groups and output directory on the registered GPU to
+rerender, verify the reference and compare the samples.
+
+### Keeping the reference in memory
+
+The paired replay plan also binds every historical native record, its
+addresses, the original plan and all dependencies. A CPU-only caller can
+prepare the verified centres before the GPU becomes free. With
+`CUDA_VISIBLE_DEVICES` empty, use the following sequence.
+
+```python
+from stemgenrt import preloaded_protection_challenge as replay
+
+plan, parent, held = replay.validate(path, digest)
+parts = {}
+for group in replay.original.GROUPS:
+    for key, chunks in replay.native(plan, parent, held, group):
+        parts[key] = chunks
+```
+
+On the authorized GPU start
+`python -m stemgenrt.preloaded_protection_challenge --plan PATH --sha256 DIGEST --output DIR`
+with a binary input pipe. Write the chunks for each key in `replay.KEYS`
+order and close the pipe. The stream contains 1,358,954,496 bytes of
+little-endian float32 samples. Each input contains the released, raw, long
+and short estimates with axes stem, channel and sample. The CUDA process
+rechecks each hash, energy and error before using the reference. A restart
+requires explicit authorization, the original validated stream and an
+unchanged plan. Each completed recording is checked before being reused.
+
+Count every scalar outside `2e-5 + 2e-4 * abs(cuda)`. Require zero exceptions
+in every arm for numerical agreement. Keep failures in the report. Four-stem
+changes are descriptive and exclude excerpts with an inactive target.
+Qualification requires a separate full-recording comparison and deployment
+checks.
