@@ -1446,3 +1446,52 @@ reporting. A separate replay checks the exact two drum-only passages
 that motivated the protection. No coefficients are fitted. The rule
 addresses waveform bounds. Listening, native parity and real-time
 callback measurements are separate requirements.
+
+## Learning protected rhythm changes from the independent streams
+
+The `feasible_rhythm` experiment tests whether a small prediction head
+can replace the additional joint pass. It keeps the three released
+specialists frozen. At each physical hop, concatenate the last global
+GRU outputs in Drums, Bass, Vocals order with stereo levels, short-term
+differences and correlations. Two 64-unit layers predict 16 bounded
+gains. A half-cosine transition from the previous hop combines the low
+and high parts of the four sources into two stereo corrections. Each
+variant has 43,152 trainable parameters. The predictor starts at zero.
+
+The four matched variants use either the filtered joint rhythm proposal
+or half the difference to the reference Drums and Bass. Each target is
+evaluated both directly and after the inward projection above. Use zero
+correction for isolated and missing sources. For each 2,048-sample block,
+divide squared error by its dry power plus 5% of the excerpt's dry power,
+with a floor of 1e-9. The control term has one quarter of the natural
+mixture weight. Only the four heads are updated, with separate optimizer
+state for every parameter. The fitted inputs and gradients stay on CUDA.
+
+The local plan binds frozen checkpoints, a verified protected comparison,
+data hashes, disjoint crop addresses, a deterministic order and the CUDA
+runtime. Run `python -m stemgenrt.feasible_rhythm_evaluation` with stages
+`train`, `score` and `report`, each with `--plan`, `--sha256` and `--output`.
+The preparation pass reconstructs the CUDA features and all labels from
+the bound audio. Training uses 280 crops across 70 artists, two artists per
+batch and eight passes. The second update is repeated from the first saved
+step and checked exactly. Recovery checks the step, order, model, features,
+optimizer, RNG and backend. The sole scored checkpoint is the endpoint EMA
+after 1,120 updates. Test the same input through all variants, with and
+without protection. Each two-second score starts on a hop boundary. The
+final eight samples are protected as a partial hop. The screening rule
+requires at least half of the positive protected joint gain in both panels,
+the ordinary four-stem and component checks, and no eligible solo or
+missing-source loss larger than 1e-9 dB per artist. These are development
+measurements. The screen grants no release or timing qualification.
+
+Export a frozen predictor with `python -m stemgenrt.feasible_rhythm_export`
+and `--plan`, `--sha256`, `--records`, `--arm` and a new `--output` ONNX
+path. Reset the three auxiliary states to zero for a new recording. After
+priming, supply the aligned physical mixture, the four baseline sources
+including residual Other, and the updated top recurrent layer of each
+specialist. Carry the returned filter, controls and readiness states.
+The graph returns **proposed changes only**. Always call
+`feasible_rhythm.finish_hop(dry, stems, changes, samples)` before playback.
+For a final short hop, pass the actual valid sample count. This host step
+is part of the model and verifies the final float32 waveforms. The graph
+and the host calculation both need independent runtime validation.
