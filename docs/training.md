@@ -1957,3 +1957,54 @@ first 1,024 samples of strong reference attacks. See `RULES` for the fixed
 gain, retention, coverage and regression thresholds. Both routes must
 pass. These tests cannot substitute for a full recording comparison or
 for listening to attacks and transitions.
+
+## Does phase diversity help at the same three-pass budget?
+
+The optional experiment in `stemgenrt.mirrored_phase` uses the frozen
+five-call separator. A pass means one complete evaluation of this system.
+The released offline method runs it at offsets of 0, 43 and 85 samples,
+then averages with weights 1/2, 1/4 and 1/4. The primary proposal keeps
+these three offsets, changes the input phase for the second and third
+passes and gives all three outputs equal weight.
+
+The transform reflects a stereo recording of N frames to length 2N. It
+rotates the positive frequencies by one third of a turn, leaving DC and
+the real Nyquist bin fixed. The negative frequencies receive the conjugate
+rotation. Folding the second half back gives a pair of equal-length views
+with opposite phase changes. Both channels use the same transform. The
+combined energy of the pair is twice the original energy up to roundoff.
+After removing the offset padding, the paired stem estimates are joined,
+rotated back and averaged over the two halves. Other is always rebuilt
+from the dry input and the three returned stems.
+
+`render(mix, separate)` takes finite stereo float32 samples with shape
+`(2, N)` and a callback that resets the entire separator for each call.
+The callback returns aligned Drums, Bass, Vocals and residual Other with
+shape `(4, 2, N)`. Each call must handle its own padding and tail. The FFT
+spans the input, so this method requires offline access. It makes no
+streaming latency or memory guarantee.
+
+The evaluation module compares the published weights with a uniform
+average of the same estimates. It measures the phase pair at the original
+sample origin and at both shifted origins, and tests both weightings for
+the shifted pair. An eighth distinct render supplies the existing backward
+control for comparison with the four-pass method. No candidate can use
+the reference stems or intervention labels at inference.
+
+The protocol reuses the earlier reciprocal-rate pilot's 140 **training**
+excerpts from 70 artists. It checks the entire original and released
+waveform hashes against that pilot on the mixture, isolated Vocals and
+muted Vocals. It also renders all six remaining solo and mute inputs
+independently. Each score uses frames 120,832 through 152,575, pools
+the errors across two clips per artist, then gives each eligible artist
+equal weight in the corresponding domain.
+
+`mirrored_phase_metrics.RULE` fixes the minimum improvement against the
+released method and the equal-weight control. The primary proposal must
+also pass the individual stem, win rate, solo, mute and waveform checks.
+The ONNX comparison covers the first excerpt from each training collection
+on the three historical input conditions, including every unscored sample.
+The output hashes, physical inputs and numerical agreement accompany the
+score. This development screen cannot qualify weights or default playback.
+It uses the existing model, training pipeline and exported graphs without
+an optimizer step.
