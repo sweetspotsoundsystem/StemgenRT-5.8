@@ -75,9 +75,9 @@ class Guide(nn.Module):
                     required_host_step="finish_hop", additional_frames=0, timing_qualified=False)
 
 
-def paired_heads(device):
+def paired_heads(device, *, arms=ARMS):
     initial = Guide(device=device)
-    return nn.ModuleDict({name:copy.deepcopy(initial) for name in ARMS})
+    return nn.ModuleDict({name:copy.deepcopy(initial) for name in arms})
 
 
 def propose(mix, stems, changes):
@@ -86,13 +86,13 @@ def propose(mix, stems, changes):
     return rule.pack(mix, stems[:,0]+changes[:,0], stems[:,1]+changes[:,1], stems[:,2])
 
 
-def finish_hop(dry, stems, changes, samples=HOP):
+def finish_hop(dry, stems, changes, samples=HOP, *, protect=protection.protect):
     """Mandatory playback stage after the exported predictor. Ignore the unused padded suffix."""
     if (dry.ndim != 3 or dry.shape[1:] != (2,HOP) or type(samples) is not int or not 1 <= samples <= HOP
             or stems.shape != (len(dry),4,2,HOP) or changes.shape != (len(dry),2,2,HOP)):
         raise ValueError("Expect one physical hop and a valid sample count")
     x,y,z = (s[...,:samples] for s in (dry,stems,changes))
-    return protection.protect(x,y,propose(x,y,z))
+    return protect(x,y,propose(x,y,z))
 
 
 def render(mix, stems, memory, model):
