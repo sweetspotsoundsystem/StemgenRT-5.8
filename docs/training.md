@@ -1611,3 +1611,32 @@ the same individual artists against the unchanged parent and the short
 control, as well as physical solos, mutes, the historic isolated Drums
 case, and low, mid and high Bass errors. Development results alone do
 not establish listening quality or deployment readiness.
+
+## Signed remix response
+
+The offline experiment in `stemgenrt.signed_remix` starts from the three-origin
+average of the existing five-call system. It changes the sign of two estimated
+sources, separates the resulting physical waveform in both polarities, restores
+the signs and measures the difference from the same operation on unaltered
+audio. The three distinct pairings plus the all-positive pattern form the rows
+of a four-by-four Hadamard matrix.
+
+`separate(dry, render, method="coded")` accepts float32 stereo audio and a
+callback which resets the unmodified separator on every invocation. All
+results must preserve the exact float32 residual. The primary method uses ten
+passes, counting the three origins and the inverted original. The rhythm-only
+method uses six. The candidate changes have zero sum before rounding, with
+a common gain of one half. The final stereo error bounds apply to 1,024-sample
+blocks and any short final block. A failed inward check returns the full
+unchanged block. The original model weights and default playback stay fixed.
+
+For a registered local plan, run `python -m stemgenrt.signed_remix_evaluation
+score --plan PLAN --sha256 DIGEST --output RECORDS` on the registered CUDA
+device. The scorer reuses one existing fitting passage per artist, verifies
+each dry input hash, saves one completed row per artist and checks recovered
+records before proceeding. Use `report` in place of `score` to calculate paired
+changes against the offset parent and the global polarity control. The
+separate reference probe uses true stems to construct the coded audio only
+after computing every mixture-only output. No reference probe enters
+`separate`. This diagnostic performs no optimizer or calibration updates.
+It provides no evidence of quality on unseen songs or of live playback cost.
