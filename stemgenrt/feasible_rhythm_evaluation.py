@@ -1,5 +1,7 @@
 """Score every fixed, final CUDA guide on disjoint passages and physical interventions."""
 import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import torch
@@ -11,9 +13,30 @@ from .peer_readout_training import allowed, read, record_lock, save, sha
 
 LENGTH = 153600
 START, END = 65152, 153352
-ARMS = (*net.ARMS, "teacher")
-PROTECTED = tuple("safe_"+k for k in ARMS)
-PREDICTIONS = ("three", *("raw_"+k for k in ARMS), *PROTECTED)
+
+
+@dataclass(frozen=True)
+class Study:
+    heads: tuple[str, ...]
+    protect: Callable
+    deploy: Callable
+    artists: int
+
+    @property
+    def arms(self):
+        return (*self.heads, "teacher")
+
+    @property
+    def protected(self):
+        return tuple("safe_"+k for k in self.arms)
+
+    @property
+    def predictions(self):
+        return ("three", *("raw_"+k for k in self.arms), *self.protected)
+
+
+DEFAULT = Study(net.ARMS, protection.protect, fitting.deploy, 104)
+ARMS, PROTECTED, PREDICTIONS = DEFAULT.arms, DEFAULT.protected, DEFAULT.predictions
 PADDING = -END % net.HOP
 CERTIFICATES = 8*((END+PADDING)//net.HOP)
 
@@ -33,18 +56,18 @@ def details(err, reference):
     return torch.cat(((sdr*active).sum(-1), (energies*~active).sum(-1), seam, interior, bands), 1)
 
 
-def candidates(mix, base, memory, heads, joint):
+def candidates(mix, base, memory, heads, joint, *, study=DEFAULT):
     """Project only through the end of the scored passage, including its partial final hop."""
     x, basis = net.features(mix, base, memory), net.carriers(base)
-    raw = {k:net.propose(mix,base,heads[k](x,basis)) for k in net.ARMS}
+    raw = {k:net.propose(mix,base,heads[k](x,basis)) for k in study.heads}
     raw["teacher"] = data.teacher_change(mix,base,joint)
     dry, anchor = mix[..., :END], base[..., :END]
-    proposed = torch.cat([raw[k][..., :END] for k in ARMS])
-    fixed = protection.protect(dry.repeat(len(ARMS),1,1),anchor.repeat(len(ARMS),1,1,1),proposed)
+    proposed = torch.cat([raw[k][..., :END] for k in study.arms])
+    fixed = study.protect(dry.repeat(len(study.arms),1,1),anchor.repeat(len(study.arms),1,1,1),proposed)
     yield "three", anchor
-    for key in ARMS:
+    for key in study.arms:
         yield "raw_"+key, raw[key][..., :END]
-    yield from zip(PROTECTED, fixed.split(len(mix),0), strict=True)
+    yield from zip(study.protected, fixed.split(len(mix),0), strict=True)
 
 
 def certify(dry, before, after):
@@ -55,7 +78,7 @@ def certify(dry, before, after):
 
 
 @torch.inference_mode()
-def measure(peers, heads, cut, kind):
+def measure(peers, heads, cut, kind, *, study=DEFAULT):
     x, truth = score.intervention(cut, kind)
     wave = x[None].cuda()
     target = truth[None, ..., START:END].to("cuda", torch.float64)
@@ -68,8 +91,8 @@ def measure(peers, heads, cut, kind):
         reference = score.power(score.one_second(target))
         record.update(details={}, total_windows=2, active=(reference>2*rhythm_sum.SR*1.e-5).sum(-1)[0].tolist(),
                       parent_sha256=pilot.signature(base))
-    for key, y in candidates(wave, base, memory, heads, joint):
-        if key in PROTECTED:
+    for key, y in candidates(wave, base, memory, heads, joint, study=study):
+        if key in study.protected:
             record["certificates"][key] = certify(wave[..., :END],base[..., :END],y)
         d, b, v, o = y.unbind(1)
         if (not torch.equal(v, base[:, 2, :, :END]) or not torch.isfinite(y).all()
@@ -79,16 +102,16 @@ def measure(peers, heads, cut, kind):
         record["errors"][key] = score.power(err)[0].tolist()
         if kind=="natural":
             record["details"][key] = details(err, reference)[0].tolist()
-    if set(record["errors"]) != set(PREDICTIONS):
+    if set(record["errors"]) != set(study.predictions):
         raise ValueError("Incomplete model comparison")
     return record
 
 
-def evaluate(p, digest, out):
+def evaluate(p, digest, out, *, study=DEFAULT):
     rhythm_frozen.configure_gpu(p)
     peers = data.parent_models(p,include_joint=True)
     db = data.tracks(p)
-    heads = fitting.deploy(p, digest, out, "cuda")
+    heads = study.deploy(p, digest, out, "cuda")
     for label, songs in p["held"].items():
         folder = out/label
         folder.mkdir(exist_ok=True)
@@ -98,7 +121,7 @@ def evaluate(p, digest, out):
             identity = dict(plan_sha256=digest, endpoint_sha256=sha(out/"endpoint.json"),
                             item=item, panel=label, device="cuda:0")
             if path.exists():
-                check(pilot.recover(path, identity))
+                check(pilot.recover(path, identity), study=study)
                 continue
             cuts = rhythm_frozen.read_song(p, db, item, LENGTH)
             partial = path.with_suffix(".partial")
@@ -111,29 +134,29 @@ def evaluate(p, digest, out):
                         if pilot.signature(x) != row[name]["input_sha256"]:
                             raise ValueError("Changed recovered input")
                         continue
-                    row[name] = measure(peers, heads, clip, name)
+                    row[name] = measure(peers, heads, clip, name, study=study)
                     save(partial, identity | dict(cuts=records))
-            check(records)
+            check(records, study=study)
             partial.replace(path)
             print(label, i+1, flush=True)
 
 
-def check(cuts):
+def check(cuts, *, study=DEFAULT):
     if len(cuts)!=1 or set(cuts[0])!=set(score.KINDS):
         raise ValueError("Incomplete controls")
     for view in cuts[0].values():
-        if (view["certificates"]!={k:CERTIFICATES for k in PROTECTED}
-                or set(view["errors"])!=set(PREDICTIONS)):
+        if (view["certificates"]!={k:CERTIFICATES for k in study.protected}
+                or set(view["errors"])!=set(study.predictions)):
             raise ValueError("Incomplete per-hop proof or measurements")
     return pilot.pool(cuts)
 
 
-def decision(tables):
-    ordinary = {k:all(score.screen(t[k]) for t in tables.values()) for k in PREDICTIONS[1:]}
+def decision(tables, *, study=DEFAULT):
+    ordinary = {k:all(score.screen(t[k]) for t in tables.values()) for k in study.predictions[1:]}
     guards = {k:all(t[k][v]["mean"] is not None and t[k][v]["worst"] >= -1.e-9
-                    for t in tables.values() for v in score.KINDS[1:]) for k in PREDICTIONS[1:]}
+                    for t in tables.values() for v in score.KINDS[1:]) for k in study.predictions[1:]}
     leads = {}
-    for name in net.ARMS:
+    for name in study.heads:
         k = "safe_"+name
         leads[k] = ordinary[k] and guards[k] and all(
             t["safe_teacher"]["four_stems"]["mean"] is not None
@@ -143,19 +166,25 @@ def decision(tables):
     return ordinary,guards,leads
 
 
-def report(p, digest, out):
-    tables, files = {}, {}
+def collect(p, digest, out, *, study=DEFAULT):
+    tables, files, panels = {}, {}, {}
     for label, songs in p["held"].items():
         observations = []
         for i, item in enumerate(songs):
             path = out/label/f"{i:03}.json"
             cuts = pilot.recover(path, dict(plan_sha256=digest, endpoint_sha256=sha(out/"endpoint.json"),
                                             item=item, panel=label, device="cuda:0"))
-            observations.append(dict(item=item, views=check(cuts)))
+            observations.append(dict(item=item, views=check(cuts, study=study)))
             files[label+"/"+path.name] = sha(path)
-        tables[label] = {k:score.compare(observations, k, "three") for k in PREDICTIONS[1:]}
-    if set(tables)!={"studio","commercial"} or len(files)!=104:
+        panels[label] = observations
+        tables[label] = {k:score.compare(observations, k, "three") for k in study.predictions[1:]}
+    if set(tables)!={"studio","commercial"} or len(files)!=study.artists:
         raise ValueError("Incomplete artist coverage")
+    return tables, files, panels
+
+
+def report(p, digest, out):
+    tables, files, _ = collect(p,digest,out)
     ordinary,guards,leads = decision(tables)
     count = len(files)*len(PROTECTED)*len(score.KINDS)*CERTIFICATES
     save(out/"result.json", dict(plan_sha256=digest, endpoint_sha256=sha(out/"endpoint.json"), panels=tables,

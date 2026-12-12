@@ -15,10 +15,10 @@ DECAY = .001
 PERIOD = 14
 
 
-def check_plan(p, path, digest):
-    if (sha(path) != digest or p["schema"] != corpus.SCHEMA or p["seed"] != corpus.SEED
+def check_plan(p, path, digest, *, schema=corpus.SCHEMA, arms=model.ARMS):
+    if (sha(path) != digest or p["schema"] != schema or p["seed"] != corpus.SEED
             or p["fit_device"] != "cuda" or p["score_device"] != "cuda"
-            or p["optimizer_updates"] != len(p["order"]) or tuple(p["arms"]) != model.ARMS
+            or p["optimizer_updates"] != len(p["order"]) or tuple(p["arms"]) != arms
             or [p["learning_rate"], p["decay"], p["ema"]] != [LR, DECAY, EMA]
             or p["schedule"] != corpus.schedule(p["fit_songs"], set(p["forbidden_artists"]), p["excluded"])
             or p["order"] != corpus.order(p["schedule"]) or p["warmup_samples"] != corpus.WARM
@@ -31,7 +31,7 @@ def check_plan(p, path, digest):
     if (p["objective"]["teacher"] != "three_safe_sum" or not pilot["leads"]["three_safe_sum"]
             or pilot["result_sha256"] != sha(p["pilot_scores"])
             or not pilot["overlap"]["exact_unprotected_replay"]
-            or p["objective"]["arm_order"] != list(model.ARMS)
+            or p["objective"]["arm_order"] != list(arms)
             or p["objective"]["evaluation"] != [153600,65152,153352]
             or p["batch_size"] != corpus.BATCH or p["optimizer_updates"] != 1120):
         raise ValueError("The protected sum requires the verified two-domain result")
@@ -42,7 +42,7 @@ def check_plan(p, path, digest):
     allowed(p)
 
 
-def prepare(p):
+def prepare(p, *, example=corpus.training_example):
     """Compute once on CUDA. A restart regenerates the cache from the original inputs."""
     db = corpus.tracks(p)
     nets = corpus.parent_models(p, include_joint=True)
@@ -60,7 +60,7 @@ def prepare(p):
             allowed(p)
             if entry["artist"] != desc["artist"]:
                 raise ValueError("Wrong fit artist")
-            tensors = corpus.training_example(nets, cut, entry["guard"])
+            tensors = example(nets, cut, entry["guard"])
             if not all(t.is_cuda and not t.requires_grad and torch.isfinite(t).all() for t in tensors.values()):
                 raise ValueError("Nonfinite or non-CUDA frozen input")
             cache[i] = tensors
@@ -85,11 +85,11 @@ def objective(prediction, truth, dry):
 
 
 class Training:
-    def __init__(self, device):
+    def __init__(self, device, *, arms=model.ARMS):
         device = torch.device(device)
         if device != torch.device("cuda:0") or not torch.cuda.is_available() or torch.cuda.device_count() != 1:
             raise RuntimeError("Compact guide fitting requires one CUDA device")
-        self.heads = model.paired_heads(device)
+        self.heads = model.paired_heads(device, arms=arms)
         self.ema = copy.deepcopy(self.heads).eval().requires_grad_(False)
         self.optimizer = torch.optim.AdamW(self.heads.parameters(), lr=LR, weight_decay=DECAY,
                                             capturable=True, foreach=False, fused=False)
@@ -161,12 +161,15 @@ class Training:
                     ema=checkpoint.state_sha256(self.ema.state_dict()), adam=checkpoint.state_sha256(tensors))
 
 
-def train(p, digest, out):
+def train(p, digest, out, *, example=corpus.training_example, arms=model.ARMS, check_device=None):
+    # PyTorch permits a single interop-pool setup in a fresh worker.
     rhythm_frozen.configure_gpu(p)
-    cache, feature_hash = prepare(p)
+    if check_device is not None:
+        check_device()
+    cache, feature_hash = prepare(p, example=example)
     identity = dict(schema=p["schema"], plan_sha256=digest, features_sha256=feature_hash,
                     device="cuda:0", models=p["models"], joint=p["joint"], runtime=p["training_runtime"])
-    state = Training("cuda:0")
+    state = Training("cuda:0", arms=arms)
     current = out/"current.pt"
     audit = out/"replay.json"
     if current.exists():
@@ -183,7 +186,7 @@ def train(p, digest, out):
         if i == 1:
             # The second real update is independently computed from the first persisted step.
             expected = state.hashes()
-            replay = Training("cuda:0")
+            replay = Training("cuda:0", arms=arms)
             replay.load(current, identity, p["order"])
             repeated = replay.update(batch, ids)
             replay.validate()
@@ -196,7 +199,7 @@ def train(p, digest, out):
             state.save(current, identity)
             print("CUDA", i+1, row["loss"], flush=True)
     # Authenticate the persisted endpoint independently of the live parameter views.
-    restored = Training("cuda:0")
+    restored = Training("cuda:0", arms=arms)
     restored.load(current, identity, p["order"])
     if restored.hashes() != state.hashes() or not read(audit)["exact"]:
         raise ArithmeticError("Saved endpoint changed")
@@ -205,7 +208,7 @@ def train(p, digest, out):
                                   arms={k:v.specification() for k,v in restored.ema.items()}))
 
 
-def deploy(p, digest, out, device):
+def deploy(p, digest, out, device, *, arms=model.ARMS):
     meta = read(out/"endpoint.json")
     path = Path(out)/"current.pt"
     identity = meta["identity"]
@@ -218,6 +221,6 @@ def deploy(p, digest, out, device):
     if (state["identity"] != identity or checkpoint.state_sha256(state["ema"]) != meta["hashes"]["ema"]
             or state["step"] != len(p["order"]) or [r["batch"] for r in state["history"]] != p["order"]):
         raise ValueError("Unconfirmed training path")
-    heads = model.paired_heads(device)
+    heads = model.paired_heads(device, arms=arms)
     heads.load_state_dict(state["ema"], strict=True)
     return heads.eval().requires_grad_(False)

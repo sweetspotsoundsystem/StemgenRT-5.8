@@ -24,7 +24,7 @@ def inputs(step):
             torch.zeros(1, 1, sum(net.MEMORY)), *step.initial())
 
 
-def graph(model, destination, metadata):
+def graph(model, destination, metadata, *, smooth=False):
     """Use an unused output path. Do not package weights with the source distribution."""
     import onnx
     path = Path(destination)
@@ -45,10 +45,15 @@ def graph(model, destination, metadata):
     onnx.checker.check_model(record)
     if [v.name for v in record.graph.input] != input_names or [v.name for v in record.graph.output] != outputs:
         raise ValueError("Changed state or data contract")
-    info = dict(schema="feasible-rhythm-proposal-v1", states=list(NAMES), hop=128, additional_frames=0,
+    host = "agreed_rhythm" if smooth else "feasible_rhythm"
+    schema = "agreed-rhythm-proposal-v1" if smooth else "feasible-rhythm-proposal-v1"
+    spec = model.specification()
+    if smooth:
+        spec["required_host_step"] = "stemgenrt.agreed_rhythm.finish_hop"
+    info = dict(schema=schema, states=list(NAMES), hop=128, additional_frames=0,
                 input_shapes=[list(x.shape) for x in samples], memory_widths=list(net.MEMORY),
                 alignment="after independent priming", output="two stereo proposals, never for direct playback",
-                required_host="stemgenrt.feasible_rhythm.finish_hop", specification=model.specification(), source=metadata)
+                required_host=f"stemgenrt.{host}.finish_hop", specification=spec, source=metadata)
     prop = record.metadata_props.add()
     prop.key, prop.value = "stemgenrt.rhythm", json.dumps(info, sort_keys=True)
     with path.open("xb") as stream:

@@ -1684,3 +1684,56 @@ stereo waveform hashes for the original and three-origin renderers. The
 guarded and unguarded three-origin plus reverse systems keep their own
 per-channel hashes. This measures offline research throughput. No streaming
 callback, export or deployment claim follows from a timing result.
+
+## Reference weighting for the compact rhythm guide
+
+The reference-weighted experiment changes the training targets of the
+43,152-parameter guide. Playback retains the three independent recurrent
+states and reads the same physical hop. The `joint` arm reproduces the fixed
+teacher target. The `twice` arm doubles its corrections. The `shared` arm
+fits one scale and `split` fits separate Drums and Bass scales.
+
+Let `d` and `b` be the teacher changes in a 2,048-sample training block.
+Write each `r` as the corresponding clean reference minus the original
+specialist output. The target minimizes the following sum over both stereo channels.
+
+```text
+wD ||rD - x d||² + wB ||rB - y b||² + wO ||rO + x d + y b||²
+wJ = 1 / max(||rJ||², 0.001 ||mix||², 1e-12)
+0 <= x,y <= 2
+```
+
+The shared case uses `x = y`. The separate case compares the interior
+solution with the four edges. Both fits use float64 on CUDA. First-order
+conditions and direct waveform errors are checked on each block.
+The weight on Other accounts for rebuilding the residual during playback.
+The two scale estimates are used only to construct training targets.
+Each physical solo or mute example still asks for zero change.
+
+Use `python -m stemgenrt.agreed_rhythm_evaluation` with one stage among
+`train`, `score` and `report`, followed by `--plan`, `--sha256` and `--output`.
+The plan includes the earlier fixed-target plan, endpoint and checkpoint
+as hashed comparison inputs. The schedule, four parents and 1,120 optimizer
+steps stay fixed. Training verifies CUDA recovery at step two and compares
+the joint arm's loss, gradient norm, both weight sets and Adam state with
+the earlier run. The target audit is reconstructed on a restart. A mismatch
+blocks evaluation. Preserve the last complete checkpoint on GPU failure.
+
+The comparison uses one two-second development excerpt from each of
+102 artists. It protects all four guides and the full teacher with the
+same smooth Bass projection and checks all nine physical inputs. Report
+artist-paired intervals against both fixed controls and the three-model
+baseline. Keep separate results for inactive targets and high-band Bass error.
+The two scales can improve the training objective even when a causal student
+cannot predict the preferred corrections on new audio.
+
+For a local graph use `python -m stemgenrt.agreed_rhythm_export` with
+`--plan`, `--sha256`, `--records`, `--arm` and a new `--output` path.
+Feed the same inputs as the compact guide after priming and reset all
+three guide states for each recording. Always call
+`stemgenrt.agreed_rhythm.finish_hop` with the original aligned mixture,
+four specialist/residual signals, the proposed changes and the valid
+sample count. The last partial hop leaves Bass unchanged. The graph alone
+only outputs proposals. Check guarded playback separately because small
+numerical differences can change an acceptance decision. This experiment
+does not update the released model or establish real-time performance.

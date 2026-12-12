@@ -138,7 +138,7 @@ def labels(mix, stems, reference, joint):
 
 
 @torch.no_grad()
-def training_example(peers, media, control):
+def training_example(peers, media, control, *, targets=labels):
     """Keep the previous hop of predictors and the full preceding filter history at the crop."""
     if control not in KINDS[1:]:
         raise ValueError("Expected a physical control")
@@ -154,9 +154,9 @@ def training_example(peers, media, control):
                       basis=guide.carriers(base)[...,begin:].contiguous(), dry=mix[...,WARM:].contiguous())
         if kind=="natural":
             joint = rhythm_frozen.stream_joint(peers["joint"],mix)
-            aims = labels(mix,base,refs[None].cuda(),joint)
+            aims = targets(mix,base,refs[None].cuda(),joint)
             subset.update({k:v[...,WARM:].contiguous() for k,v in aims.items()})
         else:
-            subset.update({k:torch.zeros_like(base[:,:2,:,WARM:]) for k in guide.ARMS})
+            subset.update({k:torch.zeros_like(base[:,:2,:,WARM:]) for k in aims})
         items.append(subset)
     return {k:torch.cat([m[k] for m in items],dim=0) for k in items[0]}
