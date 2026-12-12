@@ -2008,3 +2008,40 @@ The output hashes, physical inputs and numerical agreement accompany the
 score. This development screen cannot qualify weights or default playback.
 It uses the existing model, training pipeline and exported graphs without
 an optimizer step.
+
+## Locating disagreements on complete recordings
+
+`stemgenrt.paired_playback_diagnostic` replays selected cases from the
+full-song comparison. Three deliberately selected inputs have numerical
+exceptions. The fourth is a control with none. These inputs come from two
+recordings, so they cannot estimate failure rates on other music.
+
+The trace observes unshifted Bass and Vocal predictions before and after
+their second model calls. It retains physical hop alignment through the
+two-hop playback delay and final flush. The instrumented host must return
+the same signed stereo waveforms as the previous ONNX run. The GPU must
+reproduce the saved per-channel hashes for the original, released, raw
+backward and protected estimates. Each stage must also reproduce the
+original peak difference and exception count.
+
+The evaluation has two sets of controls. One varies the input predictions
+with the arithmetic held constant. The other applies CPU and CUDA arithmetic
+to identical upstream predictions. Both sets use the original CUDA output
+for the shared tolerance. They report how many of the original exceptions
+remain and how many new ones appear. The Vocal comparison separately
+measures differences between batched calculations and the actual playback
+hop sequence. A difference in those checks limits what the batched controls
+can tell us.
+
+`playback_trace_sources.prepare` prepares one full input using ONNX with
+CUDA hidden. The scoring process accepts verified arrays in the order given
+by `PAYLOAD`. It reads them from standard input, verifies each digest, and
+checks the recording identity before associating the arrays with a CUDA
+render. The optional local diagnostic fixtures contain at most eight
+1,024-sample regions per recording condition. Selection prioritizes the
+most exceptions in the single-pass and protected versions, with earlier
+samples breaking ties. Local waveforms stay outside the source distribution.
+
+This diagnostic makes no optimizer updates or changes to inference. The
+standard numerical tolerance still applies. A matching total of exceptions
+alone cannot establish that two stages differ on the same samples.
