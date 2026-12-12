@@ -1894,3 +1894,66 @@ in every arm for numerical agreement. Keep failures in the report. Four-stem
 changes are descriptive and exclude excerpts with an inactive target.
 Qualification requires a separate full-recording comparison and deployment
 checks.
+
+## Two protection windows for offline rhythm estimates
+
+`stemgenrt.mixed_window_protection` keeps the same four separator passes and
+the same frozen backward filter. The training objective, CUDA fit, recovery
+and learned weights remain in the reverse-context training code. There is
+no additional training, source-activity label or learned threshold.
+
+A 65,536-sample window gives a correction room to use longer musical context.
+Every stem must stay at least as close to silence and to the dry mixture as
+in the released three-pass estimate. In addition, the Drums and Bass energy
+on every 1,024-sample interval may not exceed that of the shorter protected
+estimate. Both stereo channels contribute to each squared distance. This
+limits spill when a rhythm source is missing, even though the operator
+cannot observe which instrument was muted.
+
+The short estimate satisfies all constraints. Start there and propose a
+tapered change toward the longer estimate. Keep the first and last samples
+fixed. Alternate projections onto the mixture and energy constraints, then
+limit the change along the feasible segment from the short estimate. The
+four anchor signals, the mixture and four proposed changes span every
+projection on each short interval. A nine-by-nine Gram matrix represents
+their inner products throughout the 48 cycles. No inverse or fitted
+coefficient is needed.
+
+Rebuild Other from the rounded primary estimates. Check the actual
+float32 samples, including a partial final interval, then use the short
+estimate for the entire region if any constraint fails. A zero-radius
+constraint fixes that source exactly. The direct waveform calculation is
+retained as a test oracle.
+
+Use `mixed_window_protection.render_fitted(wave, separator, weights)` with
+the existing stereo separator and frozen nine band weights. For cached
+estimates, call `protect(dry, released, long, short)`. This is a research
+path for offline audio. The streaming graphs and playback defaults stay
+unchanged.
+
+### Paired pilot
+
+First complete the independent native comparison of the two controls.
+Only proceed if all four reference arms have zero samples outside
+`2e-5 + 2e-4 * abs(cuda)`. Use the same approved native centres as the
+preceding comparison. Send them in the same binary order to
+
+```sh
+python -m stemgenrt.mixed_window_evaluation --plan PLAN --sha256 DIGEST \
+  --decision CONTROL_RECEIPT --decision-sha256 CONTROL_DIGEST --output DIR
+```
+
+The CUDA process repeats the earlier four outputs and verifies their
+measurements. The candidate is calculated once on native estimates and
+once on CUDA estimates. Count every tolerance exception, compare mixture
+residuals and recheck each returned bound with independent NumPy reductions.
+Each completed recording can be recovered only with matching plan, control
+and reference hashes.
+
+The nine excerpts and their 72 solo or mute variants form a paired pilot
+on reused audio. Estimate change against the short control. Check local
+Drums and Bass mutes, first differences at interval boundaries and the
+first 1,024 samples of strong reference attacks. See `RULES` for the fixed
+gain, retention, coverage and regression thresholds. Both routes must
+pass. These tests cannot substitute for a full recording comparison or
+for listening to attacks and transitions.
