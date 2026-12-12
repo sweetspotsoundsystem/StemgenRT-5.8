@@ -1295,3 +1295,31 @@ quiet version of the target. Positive error differences mean that prior
 presence hurt the reconstruction. The hypothetical state from the paired
 recording is only available during evaluation. No training, model substitution
 or playback change is performed by this diagnostic.
+
+### Which parts of an offset ensemble need another recurrent pass?
+
+Run `python -m stemgenrt.phase_carrier_evaluation` with `score` and
+`report` using `--plan`, `--sha256` and `--output`. This diagnostic
+uses the original independent specialists. The weights and the shipped
+playback algorithm remain unchanged. FFT calls keep the original priming, block and tail sizes to preserve
+CUDA numerical parity. The GPU scorer retains paired
+artist errors, counts of selected physical hops and sample-position
+error profiles for the original, 43-sample and 85-sample origins.
+
+The reference ensemble combines three complete renders with weights
+0.50, 0.25 and 0.25. If the sample position within a hop is r, an
+offset d contributes by the original deadline only when r + d < 128.
+Other controls isolate the waveform branch and transfer shifted masks
+to the unshifted spectrum. The two inexpensive alternatives reuse the
+original complex masks. One recomputes the STFT carrier with an earlier
+end sample. The other uses an earlier crop of the original inverse FFT
+with a matched synthesis denominator. Both preserve the waveform branch,
+taper the available correction and reconstruct Other from the dry signal.
+
+To check the deadline, the test changes all unreceived samples once per
+artist and requires bit identity in already emitted hops. The full offline
+control must respond to the same change. The analysis uses a target power
+increase for attacks and stable target level with a narrow spectral peak
+for sustained tones. Labels never enter the estimates. The diagnostic
+tests sample availability. Separate measurements are needed to determine
+whether a proposed computation fits the host callback.
