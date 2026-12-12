@@ -1252,3 +1252,28 @@ Run `python -m stemgenrt.phrase_protection_evaluation score --plan PLAN --sha256
 The inward correction uses the frozen nine gains from the original backward-pass CUDA fit. It starts with the same 48 projection cycles and 1,024-sample physical bounds. Before rounding, it moves the proposed waveform by up to one part in 4,096 toward the projection of the released stem onto the dry mixture. Removing the component perpendicular to the mixture reduces a stem’s error against both silence and the dry mixture. All four stems use the same move fraction. The processor reconstructs Other and checks all eight physical bounds on the returned samples, including the last partial block.
 
 Use `python -m stemgenrt.inward_protection_evaluation preflight --plan PLAN --sha256 DIGEST --output DIR` to compare CUDA and native ONNX waveforms on the original numerical challenge. Following a passing result, use the same command with `score`, `replay` and `report` for the fresh physical validation. Every panel uses the same original GPU training endpoint. The native WAV command is `python -m stemgenrt.inward_protection_playback --help`.
+
+### Frozen rhythm and accompaniment comparisons
+
+The research entry point `python -m stemgenrt.frozen_rhythm_evaluation` takes
+`score` or `report` and the flags `--plan`, `--sha256` and `--output`.
+Use the registered comparison plan, the original models and the corresponding
+local audio. Scoring uses one CUDA device and a single stereo input per call.
+It retains model state across blocks, primes the joint model once and flushes
+the last partial hop. Record files distinguish the natural input and the eight
+physically soloed or muted inputs. Scoring resumes at the first missing view
+after checking the plan and recovered input identities.
+
+The independent baseline uses its original Bass specialist. The later generalist
+uses the filtered, drum-conditioned Bass and parallel residual Vocal passes.
+For each, the candidate changes Drums and Bass using the disagreement with a
+joint network about their sum. Weights depend on the four baseline energies
+over one stereo hop and interpolate from the previous hop. Only the added Bass
+correction is low-pass filtered at 250 Hz. Vocals pass through unchanged.
+The controls separate hop level, waveform, clip level and ordinary averaging.
+Clip normalization is offline. The Vocal input test includes an explicitly
+reference-only diagnostic, which is unavailable during playback.
+
+All calculations use existing checkpoints. This study makes zero optimizer
+updates. Existing training, checkpoint recovery, data and export paths still
+apply to the parent models. No plugin or production inference setting changes.
