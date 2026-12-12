@@ -1495,3 +1495,40 @@ The graph returns **proposed changes only**. Always call
 For a final short hop, pass the actual valid sample count. This host step
 is part of the model and verifies the final float32 waveforms. The graph
 and the host calculation both need independent runtime validation.
+
+## Smooth Bass transfers on the existing hop
+
+The earlier protected correction can reduce total Bass error while
+increasing its high-frequency error. The `smooth_rhythm` test isolates
+the Bass change. It keeps the Drums proposal, Vocal bypass, sample timing
+and physical controls fixed. Its comparisons use the existing trained
+specialists and joint model. There is no new optimizer or checkpoint.
+
+For sample index `n` within a complete hop, write `t = n / 127`. Use the
+four columns `sin(pi*t) * sin(k*pi*t)` with `k` from 1 through 4 and
+orthonormalize them once. Each function and its derivative vanish at both
+ends. The two channels have separate coefficients. Project each vector
+onto these columns before solving the Bass transfer. In the squared
+distances to silence and to the mixture, the orthogonal complement cancels
+between the old and new signal. Synthesize the change and check the actual
+float32 answer in the original signal space. The final margin, original-hop
+fallback and exact residual rules still apply. Bass stays fixed on partial
+hops. Smoothness does not guarantee a strict spectral cutoff.
+
+The standard comparison repeats the previous unrestricted projection.
+A Drums-only control keeps the original Bass. The primary comparison uses
+the same low-passed proposal in the new basis. One alternative omits the
+preliminary low-pass. Another moves halfway toward the joint Bass output
+while retaining the same Drums proposal. Every variant still uses a
+separate joint model and an aligned dry hop.
+
+Run `python -m stemgenrt.smooth_rhythm_evaluation` with `score` and then
+`report`, specifying `--plan`, `--sha256` and `--output`. The scorer
+recovers complete physical views and checks exact replay on the two
+historical Drum-only inputs. Two new passages from each eligible
+development artist are paired before reporting gains. The spectral
+diagnostics use three complete seconds per excerpt. Report both the mean
+of individual high-band ratios in dB and the ratio of pooled errors.
+The screen also compares each variant directly with the standard protected
+output on the same excerpts. These measurements establish neither
+perceptual quality nor real-time performance.
