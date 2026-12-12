@@ -1323,3 +1323,90 @@ increase for attacks and stable target level with a narrow spectral peak
 for sustained tones. Labels never enter the estimates. The diagnostic
 tests sample availability. Separate measurements are needed to determine
 whether a proposed computation fits the host callback.
+
+## Updating local Vocal memory
+
+A previous comparison replaced the local GRU state after a singer stopped with
+the state from an otherwise identical recording that never included the singer.
+The two recordings are only available during evaluation. The present experiment
+asks whether the original Vocal specialist can learn to forget selectively from
+its ordinary stereo input.
+
+The `vocal_gates` module adds one rank-eight change per local GRU to the
+concatenated input and recurrent **update** weights, and learns one shift per
+update unit. The right factor starts orthogonal. The left factor and bias shift
+start at zero, so both variants begin at the original prediction. The two
+96-wide layers have 4,800 trainable coefficients in total. All other weights
+and the streaming interface stay fixed. Folding the updates leaves the original
+one-hop graph and four Vocal state tensors in place.
+
+### Data and objectives
+
+`vocal_gate_data.candidates` ranks positions using a fixed hash and excludes
+overlapping intervals before decoding. Use `select` on aligned physical tracks
+with the original mixture. The activation screen in `recurrent_history_data`
+requires audible voice and accompaniment in the lead and in two later windows.
+Choose four disjoint fitting cuts per artist, giving active events priority.
+For assessment, keep the first position independently of activity and use the
+first eligible event for a separate stop and quiet-note comparison. The
+assessment artists are disjoint from the gate fitting artists. Some of this
+material was used in earlier research or in parent training.
+
+Each training batch has two artists. Each contributes ordinary music, a stop,
+a quarter-level continuation and one Vocal or Other solo or mute. A 1,024-sample
+cosine crossfade changes the source around the edit while retaining the original
+mastering residual. The natural, stop and quiet inputs are identical until the
+crossfade. The fixed parent supplies the input context up to 4,096 samples
+before the end of the crossfade. The candidate processes the next 32,768
+samples with gradients. The physical output lags that input by 128 samples.
+
+Both variants minimize log-scaled Vocal error relative to the parent on
+natural music, penalize movement from the parent and protect physical controls.
+The paired variant also minimizes error in the first scored 0.5 seconds of
+each active stop and quiet continuation, starting 4,224 samples after the
+crossfade. The other variant ignores those two terms. Both receive the same
+ordinary and control examples in the same order. There is no edit timestamp,
+detector, second separator or reference waveform at inference.
+
+### Fitting and recovery
+
+Use the `vocal-memory-gates-v1` plan with the original parent fingerprints,
+runtime and data manifest, SHA-256 bindings, paired-history decision, role
+assignments, explicit schedule and update order. The plan and audio are local
+research inputs. `vocal_gate_training.check_plan` reconstructs the schedule
+and checks the registered roles before the first update.
+
+```bash
+python -m stemgenrt.vocal_gate_evaluation train --plan "$PLAN" --sha256 "$DIGEST" --output "$OUT"
+python -m stemgenrt.vocal_gate_evaluation score --plan "$PLAN" --sha256 "$DIGEST" --output "$OUT"
+python -m stemgenrt.vocal_gate_evaluation report --plan "$PLAN" --sha256 "$DIGEST" --output "$OUT"
+```
+
+Use one explicitly authorized CUDA device for fitting and scoring. Each branch
+gets 1,120 AdamW updates with a learning rate of 0.001, weight decay of 0.001,
+unit gradient norm clipping and factor EMA decay of 0.98. The two disjoint
+parameter sets share one optimizer. All gradients, moments and update counters
+remain on CUDA. A lost device stops the study. Keep the last completed
+`current.pt`. After authorization, the same train command rebuilds the frozen
+features, validates their digest and restores the raw factors, EMA, AdamW
+state, random generators and update cursor. A second execution of the second
+step from the saved first step must match exactly. Later checkpoints are
+replaced atomically every 14 updates and at the endpoint.
+
+### Evaluation and export
+
+The evaluator runs the unmodified and two learned specialists on the complete
+prefix of each physical input, starting from reset. It holds Drums and Bass
+fixed and rebuilds Other from the mixture. The primary stop comparison has a
+matched ordinary-training control. The decision also checks the continuing
+quiet voice, the natural Vocal and Other scores, Other after a stop, and the
+Vocal and Other solo and missing-source results. The unit of resampling is a
+single artist. Positive values mean lower error.
+
+The endpoint stores the exact CUDA sums in `gates.pt` alongside the full
+training checkpoint. To produce a separate experimental Vocal ONNX graph use
+`vocal_gate_training.export(plan_path, digest, output_directory, arm, destination)`
+with `ordinary` or `paired`. Recovery and export check the plan, cursor,
+checkpoint, parent and merged tensors. Only the six local update slices may
+change. A research graph has no host timing qualification and does not replace
+the package's default inference model.
