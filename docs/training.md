@@ -1410,3 +1410,39 @@ with `ordinary` or `paired`. Recovery and export check the plan, cursor,
 checkpoint, parent and merged tensors. Only the six local update slices may
 change. A research graph has no host timing qualification and does not replace
 the package's default inference model.
+
+### Protecting the rhythm correction one hop at a time
+
+`stemgenrt.pair_protection.protect` takes the physical stereo input,
+the independent or five-call parent estimates, and proposed changes
+to Drums and Bass. It leaves Vocals untouched and reconstructs Other.
+Each consecutive 128-sample stereo hop has eight constraints. For each
+source, energy and squared distance to the complete dry hop must stay
+within the parent values. These constrain missing and isolated sources,
+respectively. Partial first and final hops use only real samples.
+
+A transfer between one source and Other changes the two by opposite
+amounts. The four simultaneous error limits become a quadratic plus two
+absolute inner products. The projection checks the sign cases, including
+both zero inner products. A 16-sample taper holds the edge samples fixed.
+The implementation tries both source orders and checks the actual
+float32 output, including the residual, before accepting the midpoint.
+It falls back to the first protected order when rounding violates a limit.
+There is one more check after rounding. If any changed stem lacks a
+relative margin of 2⁻³⁶ on either constraint, the entire original hop is
+kept. Each sum contains at most 256 nonnegative squared samples in
+binary64. This margin is larger than roundoff across those additions.
+The evaluator separately reduces samples and then channels. It requires
+a remaining relative margin of 2⁻³⁸ on changed vectors and uses exact
+equality for unchanged samples. The two simpler geometric controls
+remain available for comparison.
+
+Run `python -m stemgenrt.pair_protection_evaluation` with `score` then
+`report`, passing `--plan`, `--sha256` and `--output`. The scorer uses
+the frozen parent and joint checkpoints, with state carried separately on
+each natural, solo and mute stream. It retains each completed physical
+input for recovery and checks the intervention proofs again when
+reporting. A separate replay checks the exact two drum-only passages
+that motivated the protection. No coefficients are fitted. The rule
+addresses waveform bounds. Listening, native parity and real-time
+callback measurements are separate requirements.
