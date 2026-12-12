@@ -2101,3 +2101,15 @@ Use `stemgenrt.shifted_playback_sources.prepare` with a local plan bound to the 
 For each subset of starts replace the selected native renders with their CUDA counterparts. Use the original float64 accumulation, float32 conversion and residual Other reconstruction. Each scalar is compared to the same CUDA reference with absolute tolerance 0.00002 and relative tolerance 0.0002. The pattern histogram records which of the eight versions failed at each position. The all-CUDA version must be exact. Compare new errors and corrected errors separately, including those on the matched recording without an earlier discrepancy.
 
 This is a playback diagnostic using deliberately selected recordings. The original training, checkpoint recovery and inference defaults are unchanged. The measurements cannot establish an improvement in sound quality or authorize release.
+
+## Measuring a fresh start after digital silence
+
+The optional `stemgenrt.leading_silence` module skips one prefix of 131,072 samples when both input channels are exactly zero throughout it. Silent playback continues to emit zeros. Every nonzero prefix uses the ordinary separator from its first sample. The study changes no default.
+
+The study reuses the 140 training excerpts and all nine physical inputs from the mirrored phase comparison. The unshifted estimate is the recorded-history control. Each history ends in the same 55,296 stereo samples. Other starts use exactly 131,072 zeros, an immediate reset, 32,768 zeros, or quiet noise or an earlier Drums and Vocals signal with both signs. The latter four histories end with 4,096 zeros before the common audio. Using known accompaniment is an analysis control only.
+
+Run `python -m stemgenrt.leading_silence_evaluation` in the registered CUDA environment. Provide `--plan`, `--sha256`, `--output`, and the previous signed result and digest as `--evidence` and `--evidence-sha256`. The environment must include the original authenticated recordings and the frozen model files. The evaluation checks all earlier unshifted predictions and input energies before it accepts any observed differences.
+
+For each artist pool the two excerpts before computing the change in squared error in dB. The primary measure is erroneous Bass energy on an isolated Other input. Check total spill in the three inactive stems, residual Other, true solo Bass, natural separation and each missing or isolated source. Score the first 4,096 samples, the following 18,432 and the later 31,744 separately. Exclude the last 1,024 samples. Twelve selected physical inputs receive independent native comparisons on the recorded, silent and reset histories.
+
+This controlled test does not estimate how often long silences occur in songs. Evaluate any useful result separately on genuine openings. Training, recovery, source export and the existing streaming implementations remain unchanged.
