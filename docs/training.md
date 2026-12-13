@@ -2415,3 +2415,63 @@ requires explicit GPU authorization. Only completed, verified records under
 the same plan are reusable. A successful development test cannot qualify a
 package or change the released separator. Native agreement, solo and mute
 behavior, and listening remain separate assessments.
+
+
+### Learning when to use the backward pass
+
+This optional offline study lets the Bass and Vocal gains vary with the
+audio. Each input goes through the same three forward passes and one
+backward pass. The separator weights stay frozen. The CUDA fit learns
+the coefficients in `stemgenrt.disagreement_fusion`. The released Drums
+samples stay fixed and Other is the exact subtraction residual.
+
+In each stereo band of a 1,024-frame block, let E be the squared energy
+of the backward estimate minus the released estimate. Let V be four
+times the squared energy of the original forward estimate minus the
+released estimate. The weight is V / (V + E + floor), with a floor of
+1e-8 times dry energy plus 2e-12 per frame. We interpolate between block
+centres and hold the edge values, including the centre of a short final
+block. The weight selects a blend of two learned gains in each of three
+bands per stem. Gains range from 0 to 0.5. Controls use one constant gain
+per band or replace V with 1% of the dry energy. All three methods pass
+through the same eight solo and mute checks on every block.
+
+The training set has one crop from each of 64 artists. The loss gives
+70% weight to the natural mix and 5% each to six physical solo and mute
+inputs. The quadratic objective includes the error in Other. Its ridge
+penalty per endpoint is half the constant-gain penalty so that identical
+endpoints have the same total penalty as one constant gain. The fit first
+reproduces the original nine-coordinate CUDA statistics. Each bounded
+solution must satisfy the projected gradient tolerance of 2e-10.
+
+Use the registered plan with its frozen source, data, original training
+state, historical playback and comparison records. Run these commands
+in order on the registered CUDA device.
+
+```sh
+python -m stemgenrt.disagreement_fusion_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RESULTS"
+python -m stemgenrt.disagreement_fusion_training replay --plan "$PLAN" --sha256 "$DIGEST" --output "$RESULTS"
+python -m stemgenrt.disagreement_fusion_evaluation --plan "$PLAN" --sha256 "$DIGEST" --output "$RESULTS"
+```
+
+Fit saves a checkpoint after each complete artist. After an authorized
+restart, the same fit command checks the plan and saved statistics before
+continuing. Replay starts from zero and must reproduce every artist digest,
+the final checkpoint and all three solutions exactly. Evaluation requires
+that replay and authenticates each completed artist before reuse. A GPU
+failure ends the run and leaves the last completed checkpoint in place.
+
+Two cuts per artist and nine physical inputs per cut give 1,872 comparisons
+on 40 studio and 64 commercial artists separate from training. The first
+cut in each panel is repeated. Both panels must clear the paired thresholds
+of +0.010 dB over released playback and +0.003 dB over the earlier fixed
+Drums version with positive lower confidence limits. Each panel must also
+beat both fitted controls and pass all per-stem and protection criteria
+in `disagreement_fusion_metrics`.
+
+For experimental whole-file playback use `render_fitted` with a fresh-state
+separator callback, the matching method name and its coefficient vector
+from `endpoint.json`. The renderer includes adjacent blocks for interpolation
+and the filter context around each chunk. This study reuses development
+artists. A positive result still needs independent validation, complete
+recordings, native parity and listening tests before release.
