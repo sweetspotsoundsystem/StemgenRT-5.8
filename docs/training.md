@@ -2197,3 +2197,28 @@ python -m stemgenrt.bass_spectrum_evaluation --plan "$PLAN" --sha256 "$PLAN_SHA2
 The module checks completed artist records before reuse. It pools eligible excerpts per artist and reports effects and 20,000 paired resamples per catalogue. The decision requires fewer Bass errors on isolated Other, safeguards for unedited music and all physical controls, at least four of the fourteen known high-leakage passages flagged and no true Bass or known high-cost warnings. The study uses previously inspected music, so it cannot establish generalization.
 
 For research playback, `bass_spectrum_agreement.apply_blocks` starts its block grid at the supplied input origin and leaves any incomplete tail intact. The rule sees about three seconds of audio at a time. The flat control can create discontinuities. No model download, host integration or playback default changes with this comparison.
+
+
+## Hold Drums fixed during offline protection
+
+This optional study starts with the released three-start render. It uses the same trained reverse pass and the same nine band gains as the 1,024-sample inward guard. Its purpose is to find out whether protecting the released Drums waveform exactly can preserve the benefit for Bass, Vocals and Other.
+
+### Training and recovery
+
+Use the existing independent specialists, their training objectives and the original reverse-context training recipe in `reverse_context_fusion_training`. The original CUDA procedure estimates the band gains on 64 training artists with natural, isolated and missing-source inputs. Its saved statistics and exact playback endpoint are required. The new protection step has no fitted parameters or optimizer. The new comparison does not alter any checkpoints, source sampling, training schedule or streaming state.
+
+The evaluation plan binds the earlier held-artist plan and result, its independent check, the validation and training manifests, all model files and both excerpt offsets per artist. It requires the same CUDA runtime and checks the earlier released, raw, older protected and inward protected waveforms, errors and bounds before interpreting any new measurements. An identity-only plan cannot execute the comparison. A stop request interrupts work between physical inputs. Completed artist records have a content digest and include the method, input and model identities. A newly authorized run may use those records after validation.
+
+### Playback and evaluation
+
+`fixed_drums_protection.protect` accepts a stereo float32 input and four-source float32 banks in Drums, Bass, Vocals and Other order. Pass the original fourth-pass proposal for modes `fixed` and `unrepaired`. The `after` control instead expects the existing inward-protected result. All modes retain the released Drums exactly and reconstruct Other by subtraction. A final partial block is padded for protection and trimmed on return. Use `render_fitted` for an offline call with the released separator and the learned reverse gains.
+
+The primary method protects the three movable sources together. Its safety margin uses a projection onto the input and their sum. If an output fails a bound after rounding, try a representable step in Bass and Vocals, a shared residual step, then a fraction of a step of the rounded sum. The last option changes only Vocals when recomputing Other. A block is accepted only after all eight original distance checks pass. A failed recovery returns the released output. The comparison tracks every block that changed through recovery.
+
+```sh
+python -m stemgenrt.fixed_drums_evaluation --plan "$PLAN" --sha256 "$PLAN_SHA256" --output "$OUTPUT"
+```
+
+On each of 104 development artists the evaluator scores two stereo excerpts, each with one natural mixture, four isolated sources and four physical mutes. It repeats 18 CUDA inputs and checks the entire repeated record. It pools the two cuts before converting to dB, uses the original source activity threshold, and calculates intervals from 20,000 paired artist resamples. Studio corpora get equal weight. Commercial strata get their share of eligible artists.
+
+Both catalogues must gain at least 0.010 dB against the released system with a positive lower confidence bound. Against the existing inward guard, the four-stem change must average at least −0.001 dB and its lower confidence bound must be at least −0.003 dB. Enforce the individual stem floors, physical controls, coverage and minimum count of changed blocks in `fixed_drums_metrics`. This screen uses previously inspected material. It cannot qualify a new release, confirm native playback or change real-time latency.
