@@ -2346,3 +2346,35 @@ boundary. A positive result requires a net reduction of at least 90% with
 new exceptions limited to 1% of the original count and none on the control.
 This comparison concerns one internal estimate in a selected time range.
 It provides no separation score or deployment qualification.
+
+
+## Checking where a Bass correction goes
+
+`python -m stemgenrt.bass_destination_evaluation --plan PATH --sha256 DIGEST --output DIRECTORY`
+compares six decisions on matched five-call outputs. The research command
+requires a CUDA device, archived controls and the same immutable joint
+checkpoint as the rhythm comparisons. No optimizer runs. An interval in
+the evaluation covers 132,352 stereo samples after 88,064 warm-up samples.
+The user of `stemgenrt.bass_destination.apply` supplies an aligned interval
+and a callback that warms the joint reference on the real preceding audio.
+Leave incomplete trailing intervals unchanged. All inputs use float32.
+
+The spectrum rule proposes reducing Bass to quarter amplitude with tapered
+edges and rebuilding Other from the mixture. Changing the residual can move
+a leakage problem from one output to another. The primary decision therefore
+also requires that Bass holds over 10% of input energy and that the proposed
+Other moves no further from the input. If Other becomes louder, a second
+frozen estimate must place at most 1% of input energy in Drums and Vocals
+combined. Use the sum of their energies, which avoids phase cancellation.
+
+The diagnostic calls the joint reference twice on each qualifying large
+proposal to check repeatability. It compares the exact original and proposed
+waveforms with the earlier spectrum study and reports the effects of five
+alternate decisions. The controls include using both distances alone and
+replacing the joint estimates with existing five-call outputs.
+
+Require at least four actual repairs, no individual increase in Other error
+on active non-Bass solo cuts and the earlier artist-level requirements.
+Only recommend the additional joint pass for further evaluation if the
+primary succeeds and both simpler guarded controls fail. These recordings
+informed the rule. The screen cannot establish release eligibility.
