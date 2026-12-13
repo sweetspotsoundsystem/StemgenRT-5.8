@@ -2143,3 +2143,36 @@ Run `python -m stemgenrt.estimated_history_evaluation` with `--plan`, `--sha256`
 Compare the full candidate with matched output levels in each 128-sample hop, global state replacement alone, attenuation or silencing of the preceding mix, an ungated average and the earlier true-source intervention. A true-history pass is diagnostic only. Score the first half second and the remaining 1.5 seconds separately. Both artist groups must pass all checks.
 
 This is a three-specialist experiment on previously seen training material with known edit positions. The marker does not imply reliable event detection. No optimizer, parameter update, change to the five-call playback path or change to the deployment defaults is involved.
+
+
+## Learning when to remove a cancelling Bass component
+
+The five-call separator can return a sound in Bass and its negative in Other. They cancel when the stems are recombined. In ordinary music this can also happen when two real instruments overlap. This offline study trains two small networks to decide how much of that component to remove. The existing specialists, the deployment defaults and the trained models used for playback stay frozen.
+
+### Signal and constraints
+
+On each complete 2,048-sample stereo block, let `x` be the dry input, `b` the Bass estimate and `o` the reconstructed Other. Use both channels together with a raised cosine weight `w` over the first and last 128 samples. Remove the weighted projections of `b` onto the span of `x` and `b + o`. Call the remaining component `u`. For a predicted coefficient `g` between zero and one, the proposed Bass change is `-g w u`. Drums and Vocals bypass this step and Other is reconstructed from the dry input.
+
+In exact arithmetic the component of Other outside the same span is `-u`. The change in each of the four squared distances from Bass and Other to silence and to the dry input is `-2g sum(w u²) + g² sum(w² u²)`, which is nonpositive. The code checks all four distances again on the returned float32 signals and keeps the original block if any distance increases. The last partial block stays unchanged. These bounds protect a target equal to the full input or silence over the block. They do not bound the error on a general mixture or each 128-sample hop. A mistaken estimate that exactly copies the entire input has no perpendicular component to transfer.
+
+### Fitting and data
+
+Start with the registered data schedule from the reference-weighted rhythm study. Use four disjoint excerpts from each of 70 fitting artists with 88,064 samples of history and 65,536 scored samples. Each excerpt gives the ordinary recording, separate Other and Bass solos, a Bass mute and an Other-dominant mix with all backing signals at one eighth amplitude. The same five-call system renders all five inputs. Only fitting uses their references to compute training gradients.
+
+Both heads receive input level, relative signal energies and inter-signal correlations. The acoustic head also receives stereo side energy and power fractions below 150, 250 and 1,000 Hz. Those feature columns are masked in the level control. Both use the current block and the average over up to four neighbors on each side. Weight initialization and batch order match. Each network has 3,201 parameters and outputs one coefficient per block.
+
+For residual error `e` and unit transfer `h`, the change in error energy is `2g dot(e,h) + g² dot(h,h)`. Other uses the opposite transfer. Divide each source's total change by its original error energy plus 0.005 times the input energy, with a floor of 1e−9. Average the two source costs. Weight the five input conditions in the order above by 1, 0.10, 0.05, 0.35 and 0.75. The differentiable objective uses unrounded transfers. Evaluation includes rounding and the block fallback.
+
+Run the experiment with an authorized CUDA device and a plan that binds the earlier training schedule, baseline measurements, source, frozen models and input data.
+
+```bash
+python -m stemgenrt.perpendicular_bass_evaluation --plan "$PLAN" --sha256 "$PLAN_SHA256" --output "$OUTPUT"
+```
+
+Training uses AdamW for 1,120 updates on two artists per step. The learning rate and weight decay are both 0.001. Clip each head's gradient norm at one and use exponential moving average weights with decay 0.98. The first two updates and every fourteenth update are saved atomically. The second CUDA step is also repeated from the first checkpoint and must reproduce the parameters, optimizer state and metrics. After an authorized restart, the training cache is regenerated and verified against its digest before restoring the cursor. Completed assessment records are verified before reuse. A GPU failure stops the experiment.
+
+### Assessment and inference
+
+Reproduce all nine physical inputs on two earlier excerpts from each of 40 studio and 64 commercial artists. The input digests and four baseline error energies must match. Compare the unchanged system, fixed strengths of 0.25 and 1, the level control and the acoustic model. Pair the two excerpts before computing artist statistics. The decision in `perpendicular_bass_metrics` checks leakage, genuine solos, ordinary music, missing-source inputs and high-frequency Bass errors separately in both groups. Additional checks compare the acoustic model to each simpler option.
+
+For research inference, load the checked moving average with `perpendicular_bass_training.deploy`. Pass its acoustic head, the dry stereo input and the original four source images to `perpendicular_bass.apply_offline`. The function processes bounded chunks with overlapping context. Future context makes this an offline experiment. The artists were separated from fitting by artist and track identifiers. This development material has been inspected before. Fresh music, listening, native parity and performance measurements are necessary before considering playback changes.
