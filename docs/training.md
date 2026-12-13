@@ -2222,3 +2222,35 @@ python -m stemgenrt.fixed_drums_evaluation --plan "$PLAN" --sha256 "$PLAN_SHA256
 On each of 104 development artists the evaluator scores two stereo excerpts, each with one natural mixture, four isolated sources and four physical mutes. It repeats 18 CUDA inputs and checks the entire repeated record. It pools the two cuts before converting to dB, uses the original source activity threshold, and calculates intervals from 20,000 paired artist resamples. Studio corpora get equal weight. Commercial strata get their share of eligible artists.
 
 Both catalogues must gain at least 0.010 dB against the released system with a positive lower confidence bound. Against the existing inward guard, the four-stem change must average at least −0.001 dB and its lower confidence bound must be at least −0.003 dB. Enforce the individual stem floors, physical controls, coverage and minimum count of changed blocks in `fixed_drums_metrics`. This screen uses previously inspected material. It cannot qualify a new release, confirm native playback or change real-time latency.
+
+
+## Check for Bass duplicated into other stems on complete files
+
+This optional offline experiment looks for a mix where the Bass estimate already follows the entire input closely, yet residual Other still carries substantial energy. On a Bass solo this can happen when the extra Drums and Vocals cancel against Other. A global reduction of those two sources might also erase genuine quiet music. Test both effects on the same recordings.
+
+### Training, inputs and recovery
+
+Use the existing independent Drums, Bass and Vocal models, the conditioned Bass pass and the trained residual Vocal correction described above. Retain their original training manifests, normalization, loss settings, checkpoints, recovery procedure and export path. This experiment makes no parameter or optimizer updates. Its three sample origins are 0, 43 and 85. Each starts with fresh state. Combine the aligned estimates using the existing offset weights of one half, one quarter and one quarter.
+
+The plan binds the earlier whole-song schedule and catalogue proof, all model and evaluation inputs, the development manifest, complete audio identities and study rule. Scoring uses one registered CUDA device. A stop or device failure leaves completed input records intact. A separately authorized playback may reuse those records after checking their hashes, plan and source identities. The public training, export and streaming defaults are unchanged.
+
+### Playback and interpretation
+
+`whole_file_bass.profile` takes stereo float32 audio, four aligned sources in Drums, Bass, Vocals and Other order, and a device. Supply a complete recording. Power is summed over both channels. The frequency check uses a periodic 8,192-sample Hann window and zero extension. Centers start at sample zero and advance by 4,096 while strictly inside the recording. Double the interior FFT bin powers and count bins strictly below 250 Hz.
+
+Under the primary rule, require all four conditions.
+
+- The input RMS reaches −50 dBFS.
+- At least half the spectral energy lies below 250 Hz.
+- The squared distance between Bass and the dry input is at most 0.1% of dry energy.
+- Other energy exceeds 10% of dry energy.
+
+If selected, apply `quarter` to the recording, keeping Bass fixed, scaling Drums and Vocals to one quarter and reconstructing Other with the original float32 subtraction order. Otherwise use the unmodified output. Two controls change only the Bass distance limit to 1% or 0.01%. The evaluator stores a common trial waveform digest and errors for the loosest selection. Each arm uses its own decision to choose between that trial and the baseline.
+
+```sh
+python -m stemgenrt.whole_file_bass_evaluation --plan "$PLAN" --sha256 "$PLAN_SHA256" --output "$OUTPUT"
+```
+
+Measure 14 development recordings. Each contributes the natural mix, four solos, four physical mutes and twelve Bass mixtures with the same recording's Drums or Vocals. Scale the backing to −20, −30 or −40 dB relative to Bass RMS and test each sign. Keep the original timing and stereo image. Replay the first Bass solo and both −30 dB Vocal mixtures from scratch and compare the entire records.
+
+At least three Bass solos must initially exceed the Other limit. Clear at least half of these and reduce pooled Other energy by at least 1 dB. Preserve all Bass samples and residual identities. Leave every other standard input and the −20 dB pairs untouched. Require an active second for each −20 dB pair. Fail on a backing error increase above 0.05 dB over a file or above 0.25 dB on any full second reaching −60 dBFS RMS in that source. Include partial tails in file totals only. The test uses previously inspected development music. It cannot establish streaming suitability, native parity or release quality.
