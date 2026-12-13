@@ -2176,3 +2176,24 @@ Training uses AdamW for 1,120 updates on two artists per step. The learning rate
 Reproduce all nine physical inputs on two earlier excerpts from each of 40 studio and 64 commercial artists. The input digests and four baseline error energies must match. Compare the unchanged system, fixed strengths of 0.25 and 1, the level control and the acoustic model. Pair the two excerpts before computing artist statistics. The decision in `perpendicular_bass_metrics` checks leakage, genuine solos, ordinary music, missing-source inputs and high-frequency Bass errors separately in both groups. Additional checks compare the acoustic model to each simpler option.
 
 For research inference, load the checked moving average with `perpendicular_bass_training.deploy`. Pass its acoustic head, the dry stereo input and the original four source images to `perpendicular_bass.apply_offline`. The function processes bounded chunks with overlapping context. Future context makes this an offline experiment. The artists were separated from fitting by artist and track identifiers. This development material has been inspected before. Fresh music, listening, native parity and performance measurements are necessary before considering playback changes.
+
+
+## Checking both the input and the Bass estimate before attenuation
+
+A five-call estimate that incorrectly copies a broadband accompaniment can be close to the complete dry input. The perpendicular transfer then has very little to work with. This separate offline experiment allows a direct reduction in Bass. It tests the cost on true Bass and on the residual Other explicitly. It has no general guarantee of preserving either target.
+
+On each complete 132,352-sample stereo interval, measure the low-frequency share of the dry input and the original Bass estimate separately. Use an 8,192-point periodic Hann analysis at 44.1 kHz with a 4,096-sample hop. Start with a frame centered at sample zero, pad both ends with zeros and keep the 33 centers within the interval. Combine both channels. Use bins 0 through 46 for power below 250 Hz and count the two frequency signs for every non-DC bin below Nyquist. A silent estimate cannot trigger a spectral warning.
+
+The primary rule requires a dry level of at least −50 dBFS RMS and less than half the power below 250 Hz in **both** signals. It halves Bass with 512-sample raised cosine transitions. Keep Drums and Vocals and reconstruct the residual Other. The four controls require only the dry warning, only the Bass warning, both warnings with one quarter amplitude, or the dry warning with flat half amplitude and no edge transitions. The unmodified system supplies all baseline errors. These fixed rules have no new fit, optimizer or checkpoint.
+
+The earlier five-call study provides two previously analyzed development excerpts per artist. Preserve the history and evaluate exactly the earlier interval from sample 88,064 through 220,415. Require matching input digests, reference energies and baseline error energies for all nine physical inputs per passage. A second check verifies the old frequency warning counts, the costs of uniform attenuation and exclusions established independently from reference error energy.
+
+Run the diagnostic with a bound research plan and its digest.
+
+```bash
+python -m stemgenrt.bass_spectrum_evaluation --plan "$PLAN" --sha256 "$PLAN_SHA256" --output "$OUTPUT"
+```
+
+The module checks completed artist records before reuse. It pools eligible excerpts per artist and reports effects and 20,000 paired resamples per catalogue. The decision requires fewer Bass errors on isolated Other, safeguards for unedited music and all physical controls, at least four of the fourteen known high-leakage passages flagged and no true Bass or known high-cost warnings. The study uses previously inspected music, so it cannot establish generalization.
+
+For research playback, `bass_spectrum_agreement.apply_blocks` starts its block grid at the supplied input origin and leaves any incomplete tail intact. The rule sees about three seconds of audio at a time. The flat control can create discontinuities. No model download, host integration or playback default changes with this comparison.
