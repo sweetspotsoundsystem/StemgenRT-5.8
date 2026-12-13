@@ -2113,3 +2113,21 @@ Run `python -m stemgenrt.leading_silence_evaluation` in the registered CUDA envi
 For each artist pool the two excerpts before computing the change in squared error in dB. The primary measure is erroneous Bass energy on an isolated Other input. Check total spill in the three inactive stems, residual Other, true solo Bass, natural separation and each missing or isolated source. Score the first 4,096 samples, the following 18,432 and the later 31,744 separately. Exclude the last 1,024 samples. Twelve selected physical inputs receive independent native comparisons on the recorded, silent and reset histories.
 
 This controlled test does not estimate how often long silences occur in songs. Evaluate any useful result separately on genuine openings. Training, recovery, source export and the existing streaming implementations remain unchanged.
+
+## Separating the same audio with a quiet backing of each polarity
+
+The optional `stemgenrt.balanced_backing.separate` experiment accepts a 153,600-frame stereo excerpt at 44.1 kHz and a callback that renders independent four-stem estimates. Use this procedure on unmodified float32 input with fresh recurrent state for every call. Its only backing signal is a fixed 120 BPM synthetic pattern at −40 dBFS RMS. The pattern has no designed content below 500 Hz.
+
+Let `B(x)` denote the Bass output and `c` the fixed backing. Use double precision for the arithmetic after the separator calls. Define the proposed Bass by
+
+```text
+centered = (B(x+c) + B(x-c) - B(c) - B(-c)) / 2 + B(0)
+bass = float32((B(x) + centered) / 2)
+other = x - ((drums + bass) + vocals)
+```
+
+The implementation evaluates differences between corresponding signed replays before taking the mean. Keep the original Drums and Vocals. An affine separator cancels to the original Bass up to roundoff. A phase-scrambled control matches the power spectrum and stereo cross-spectrum. A control using known Drums and Vocals is a diagnostic and needs reference stems. Other controls isolate gain, averaging, subtraction of the response to the backing, and blend strength.
+
+Run `python -m stemgenrt.balanced_backing_evaluation` with `--plan`, `--sha256`, `--output`, `--evidence` and `--evidence-sha256`. The evidence is the verified mirrored-phase result. Use the same authenticated model files and training excerpts. The experiment checks all 1,260 unmodified outputs and errors, then compares the last registered 31,744 scored frames. For each of 70 training artists, pool errors over both excerpts before taking dB differences. Measure solo and missing sources, overall quality and the absolute effect on the largest leaks separately. For the numerical check, rebuild all six candidate inputs with the frozen ONNX graph and compare each underlying output plus the combined estimate against CUDA.
+
+No parameters or default playback settings change. This pilot measures effects on short training excerpts. Independent complete songs, resource use and listening tests remain separate evaluations.
