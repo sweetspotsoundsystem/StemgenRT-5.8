@@ -2091,3 +2091,13 @@ Every previously accepted block must remain unchanged. Every output must
 close exactly to the mixture, meet both energy bounds on each stem and
 pass the existing sample tolerance. A numerical result on these selected
 conditions cannot establish separation quality, generalization or audibility.
+
+## Exchanging aligned playback starts
+
+The optional `stemgenrt.shifted_playback_diagnostic` study checks a discrepancy that grows between a single estimate and the original offline average. The three starts insert 0, 43 and 85 leading samples and trim them only after all branches finish. The native pass uses a fresh ONNX session for each start. The CUDA pass retains the four independent streams, including the unscored reverse control.
+
+Use `stemgenrt.shifted_playback_sources.prepare` with a local plan bound to the original catalogue and both signed observations. Each call authenticates its physical input and reproduces the original and averaged native estimates. Keep its three arrays in memory and include the returned descriptor in the ordered `payloads` list of a receipt containing the plan hash and total byte count. With the registered GPU visible, invoke the diagnostic with `--plan`, `--sha256`, `--receipt`, `--receipt-sha256` and `--output`. Send each array in the declared payload order using float32 C layout on standard input. The worker checks the receipt and rejects missing, truncated or extra data.
+
+For each subset of starts replace the selected native renders with their CUDA counterparts. Use the original float64 accumulation, float32 conversion and residual Other reconstruction. Each scalar is compared to the same CUDA reference with absolute tolerance 0.00002 and relative tolerance 0.0002. The pattern histogram records which of the eight versions failed at each position. The all-CUDA version must be exact. Compare new errors and corrected errors separately, including those on the matched recording without an earlier discrepancy.
+
+This is a playback diagnostic using deliberately selected recordings. The original training, checkpoint recovery and inference defaults are unchanged. The measurements cannot establish an improvement in sound quality or authorize release.
