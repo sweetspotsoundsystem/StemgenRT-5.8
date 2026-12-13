@@ -2378,3 +2378,40 @@ on active non-Bass solo cuts and the earlier artist-level requirements.
 Only recommend the additional joint pass for further evaluation if the
 primary succeeds and both simpler guarded controls fail. These recordings
 informed the rule. The screen cannot establish release eligibility.
+
+
+
+### Complete recordings with Drums held fixed
+
+The optional evaluation in `stemgenrt.fixed_complete_evaluation` uses the
+same four passes and nine band gains as the earlier backward-pass experiment.
+The weights still come from `reverse_context_fusion_training`. The input
+renderer, data selection, registration, recovery, export and inference paths
+are included with the training code. No additional fit is performed.
+
+The study uses 157 ordinary full recordings. It measures all 40 studio,
+64 commercial and 53 external songs. Each CUDA render must reproduce the
+archived per-channel digests, errors and protection counts for all five
+earlier versions. The fixed version keeps the released Drums samples
+throughout protection. Other is the exact subtraction residual. The first
+recording in each group is played again and the complete result must agree.
+
+Each record also stores a little-endian float64 matrix encoded as base64
+with a SHA-256 checksum. The 17 columns are mixture energy, four target
+energies and four squared errors each for released, earlier protected and
+fixed playback. Columns within a group follow Drums, Bass, Vocals, Other.
+Only full 32,768-frame windows count toward local loss rates. A partial
+tail contributes to every full-song statistic, waveform digest and bound.
+
+Run a registered evaluation with the original data, source manifests, frozen
+endpoints and historical CUDA controls available at their bound locations.
+
+```sh
+python -m stemgenrt.fixed_complete_evaluation --plan "$PLAN" --sha256 "$DIGEST" --output "$RESULTS"
+```
+
+The plan fixes the GPU UUID, runtime, model hashes and stop paths. A restart
+requires explicit GPU authorization. Only completed, verified records under
+the same plan are reusable. A successful development test cannot qualify a
+package or change the released separator. Native agreement, solo and mute
+behavior, and listening remain separate assessments.
