@@ -2313,3 +2313,36 @@ Pool stereo energies from both excerpts before scoring each artist. Measure the 
 Against a fresh start, require a mean gain of at least 0.50 dB on ordinary openings in both domains, at least 60% wins and a positive lower 95% bootstrap limit from 20,000 artist resamples. Require 0.50 dB improvement on both Bass solo accuracy and spill at onset, at least 20 eligible artists, and no mean loss over 0.03 dB on any interval. Each solo, omission and leakage check allows at most 0.50 dB loss on its worst artist. Apply the original retained-silence criteria separately and require both screens to pass. To attribute additional value specifically to reflection, require 0.10 dB improvement over each alternative warm-up in both groups.
 
 CUDA performs the main evaluation. A CUDA-hidden worker renders the existing native ONNX graph for 48 paired comparisons. Reproduce all 36 earlier controls, including the known retained-silence discrepancy. Count that discrepancy in the full report. Require zero exceptions on the new reflection and fresh start at absolute tolerance 0.00002 plus 0.0002 times the absolute CUDA value. This experimental option leaves the training pipeline, weights and playback defaults unchanged. It cannot establish release readiness.
+
+
+## Bass state crossover
+
+`python -m stemgenrt.bass_state_crossover_evaluation --plan PATH --sha256 DIGEST --output DIRECTORY`
+is a CUDA diagnostic for a host playback discrepancy. It needs the original paired
+origin records, two complete audio inputs, the aligned native comparison windows
+and authenticated native Bass states. These machine-specific inputs remain
+outside the distribution. No optimizer or model update runs in this diagnostic.
+
+Reproduce the original four-stream schedule and all three aligned estimate
+hashes for each recording. Replay the 43-sample start with both Bass paths in
+the original batch. Check that both paths match the unmodified output exactly
+through block 75. Each checkpoint includes one 128-sample priming hop followed
+by an integer number of 32,768-sample blocks. The dry histories must match.
+
+For each of six starting points, exchange any subset of the first path's
+two local states, two global states and synthesis tail. Retain all 32 subsets.
+Bit zero selects the first local layer. Bits one through four select the first
+global layer, second local layer, second global layer and tail in that order.
+Leave the second path untouched and require it to repeat exactly. A change
+to the overlap tail alone must have no effect beyond one emitted hop.
+
+Measure stereo samples in blocks 72 and 73 on the unpadded timeline.
+Use the original CUDA magnitude in the absolute plus relative tolerance
+for every comparison against the fixed native output. Store packed exception
+locations, corrected and new counts, and numerical error. Average marginal
+reductions over all 120 insertion orders to describe interactions. Decide
+the primary comparison using only the four recurrent states at the last
+boundary. A positive result requires a net reduction of at least 90% with
+new exceptions limited to 1% of the original count and none on the control.
+This comparison concerns one internal estimate in a selected time range.
+It provides no separation score or deployment qualification.
