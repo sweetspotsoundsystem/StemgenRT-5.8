@@ -2286,3 +2286,30 @@ python -m stemgenrt.bounded_rounding_evaluation --plan "$PLAN" --sha256 "$PLAN_S
 The evaluator requires the original CUDA device, the frozen graph and matching control records. Compare all 838,704,400 values per method, including partial tails. Count every combination of agreement and disagreement over the original protection, the first repair, the repeated-step control and the primary method. Reproduce the earlier hashes and error totals for all shared controls. A sample is outside tolerance when its absolute difference exceeds 0.00002 plus 0.0002 times the absolute CUDA reference value. Require zero exceptions, no regressions and at least one corrected location against the first repair.
 
 The ten input conditions include two clean controls and eight previously observed failures with matching unprotected outputs. Cases with earlier upstream discrepancies need separate investigation. This comparison makes no parameter updates, changes no playback defaults and cannot qualify a deployment.
+
+
+## Reflected opening for offline playback
+
+`stemgenrt.reflected_opening.offline` accepts a stereo float32 mixture and a separator that resets for each call. The optional warm-up uses 32,768 stereo frames of lookahead at 44.1 kHz. Read them backward, forward and backward again, repeating the endpoints exactly. Prepend these 98,304 frames to the unmodified input, render once and discard the added frames. The extra processing is fixed per file. No reference stem or earlier recording enters the candidate.
+
+At the default file boundary, process short files normally. With `after_silence=True`, require exactly zero samples on both channels throughout the first 131,072 frames and at least 32,768 frames afterward. Leave that prefix silent and apply the warm-up at the specified boundary. A shorter lead-in or even one nonzero sample in the designated prefix keeps ordinary rendering. The function never searches for an onset.
+
+```python
+from stemgenrt.reflected_opening import offline
+
+stems = offline(mixture, separate)
+```
+
+### Training-panel comparison
+
+```sh
+python -m stemgenrt.reflected_opening_evaluation --plan "$PLAN" --sha256 "$PLAN_SHA256" --output "$OUTPUT"
+```
+
+Use the original leading-silence training schedule with 140 excerpts from 70 artists and nine physical inputs per excerpt. Keep the final 55,296 stereo frames identical. Check all 5,040 earlier predictions, including their output hashes and interval errors. Compare the primary reflection with three forward repeats, three reverse repeats and a single reverse prefix. The actual earlier recording is a diagnostic only. Preserve the exact mixture residual on each complete input.
+
+Pool stereo energies from both excerpts before scoring each artist. Measure the first 4,096 frames, frames 4,096 through 22,527 and frames 22,528 through 54,271 separately. Report the intended channel error, combined spill and joint error on each active solo. Report individual absent-source errors and the average over all four active stems in natural mixes.
+
+Against a fresh start, require a mean gain of at least 0.50 dB on ordinary openings in both domains, at least 60% wins and a positive lower 95% bootstrap limit from 20,000 artist resamples. Require 0.50 dB improvement on both Bass solo accuracy and spill at onset, at least 20 eligible artists, and no mean loss over 0.03 dB on any interval. Each solo, omission and leakage check allows at most 0.50 dB loss on its worst artist. Apply the original retained-silence criteria separately and require both screens to pass. To attribute additional value specifically to reflection, require 0.10 dB improvement over each alternative warm-up in both groups.
+
+CUDA performs the main evaluation. A CUDA-hidden worker renders the existing native ONNX graph for 48 paired comparisons. Reproduce all 36 earlier controls, including the known retained-silence discrepancy. Count that discrepancy in the full report. Require zero exceptions on the new reflection and fresh start at absolute tolerance 0.00002 plus 0.0002 times the absolute CUDA value. This experimental option leaves the training pipeline, weights and playback defaults unchanged. It cannot establish release readiness.
