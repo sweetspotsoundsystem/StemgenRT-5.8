@@ -2254,3 +2254,18 @@ python -m stemgenrt.whole_file_bass_evaluation --plan "$PLAN" --sha256 "$PLAN_SH
 Measure 14 development recordings. Each contributes the natural mix, four solos, four physical mutes and twelve Bass mixtures with the same recording's Drums or Vocals. Scale the backing to −20, −30 or −40 dB relative to Bass RMS and test each sign. Keep the original timing and stereo image. Replay the first Bass solo and both −30 dB Vocal mixtures from scratch and compare the entire records.
 
 At least three Bass solos must initially exceed the Other limit. Clear at least half of these and reduce pooled Other energy by at least 1 dB. Preserve all Bass samples and residual identities. Leave every other standard input and the −20 dB pairs untouched. Require an active second for each −20 dB pair. Fail on a backing error increase above 0.05 dB over a file or above 0.25 dB on any full second reaching −60 dBFS RMS in that source. Include partial tails in file totals only. The test uses previously inspected development music. It cannot establish streaming suitability, native parity or release quality.
+
+
+## Test polarity at the three offline offsets
+
+The primary method in `stemgenrt.offset_polarity.separate` uses the released three starts and weights. Invert both channels before padding the 43 and 85 sample starts with zeros. Keep the zero start unchanged. Render each stream from a fresh state, crop its padding and undo its sign. Mix the three foreground estimates with weights 1/2, 1/4, 1/4 and recompute Other as the exact float32 residual. A response that stays the same for either polarity tends to cancel after sign restoration if it changes little across offsets.
+
+`views` uses six distinct renders to compare the primary method with the original single pass, the released and equal-weight triples, the opposite assignment, the all-inverted triple and two averages across signs. The paired average uses only the zero start. The six-pass average uses both signs at every offset. These extra methods are diagnostics. The primary method needs only three renders.
+
+```sh
+python -m stemgenrt.offset_polarity_evaluation score --plan "$PLAN" --sha256 "$PLAN_SHA256" --output "$OUTPUT"
+```
+
+Use the same 140 training excerpts, 70 artists and nine physical inputs per excerpt as in the mirrored-phase experiment. On one CUDA device, compare every original, released and equal-weight waveform hash and error with the earlier records. Measure frames 120832 through 152575 of each stereo 153600-frame input. Require exact mixture residuals and complete native comparisons for the natural, Bass solo, Vocal solo and Vocal mute inputs at indices 0, 64 and 92. A separate CUDA-hidden worker renders the frozen ONNX graph. Reject any sample difference greater than 0.00002 plus 0.0002 times the absolute CUDA value on any method. Recheck both waveform hashes and scores on all 27 shared native controls.
+
+Pool squared errors over each artist's two excerpts, then compare the mean of the four per-stem dB changes. Evaluate the studio and commercial groups separately with 20,000 paired artist resamples. In both groups the primary method must beat the released triple by at least 0.010 dB and the equal-weight triple by at least 0.005 dB, with both lower 95% confidence limits positive. Against the released triple require at least 60% wins. No stem mean may lose more than 0.010 dB. Each solo or mute may lose at most 0.030 dB on average and 0.50 dB on any artist. Require at least 20 eligible artists in each check. This training-panel screen makes no optimizer updates and cannot qualify a model for deployment.
