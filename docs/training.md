@@ -3015,3 +3015,138 @@ Record a choice for each case, including ties, before revealing the labels.
 Save a local results file before closing the tab to keep the votes. The
 player omits any data upload or score submission. It is a listening aid
 for short excerpts and does not measure live playback latency.
+
+## Teaching the masks to reject interference with polarity changes
+
+A source can sound clean on its own and still interfere with the Vocal
+estimate when the two play together. This training experiment presents
+the same musical phrase with four different combinations of polarities.
+Each input has its own pre-roll and its own recurrent state. During
+playback each deck receives only the original audio.
+
+| Training view | Drums | Bass | Vocals | Other |
+| --- | ---: | ---: | ---: | ---: |
+| Original | +1 | +1 | +1 | +1 |
+| Flip Bass and Vocals | +1 | −1 | −1 | +1 |
+| Flip Drums and Vocals | −1 | +1 | −1 | +1 |
+| Flip Drums and Bass | −1 | −1 | +1 | +1 |
+
+Build each edited waveform by subtracting twice the sum of the two
+affected references from the original mix. Invert the same two reference
+stems. This preserves any discrepancy between the physical recording
+and the stem sum in every version. Never normalize the views separately.
+
+### Loss
+
+Let H be the sign matrix above. Stack the four errors for an output
+in view order. Each error is the estimate minus its signed reference.
+The four response waveforms are H transposed times this stack divided
+by four. With a linear separator, a column measures its error responding
+to a single input source. With a nonlinear separator, that response
+can include interactions between sources. The constant column also
+includes any mix discrepancy.
+
+For an output j, sum the four response waveform mean squares. With all
+weights equal to one this equals the mean error energy of the four
+individual views. The weighted version assigns weight six to the partner
+and one to the other three terms, then divides the sum by 2.25. Drums
+and Bass are partners, as are Vocals and Other. This gives additional
+weight to confusing the two specific pairs. Both measures include the
+diagonal term, which penalizes losing the desired source.
+
+Divide each output cost by the frozen release cost with the same weights
+plus 0.001 times the mean mix energy of the four views. Floor the
+denominator at 1e-12. Average log(1 + 4 × ratio) over the four outputs.
+The full training objective gives this term 36%, the two original music
+examples 44%, and the isolation and transition controls 20%. The latter
+two groups retain the waveform and spectral terms and isolation floor
+from the adaptive filter experiment.
+
+| Arm | Frequency messages | Response weights |
+| --- | --- | --- |
+| `joint` | Exchange four values per peer | Paired |
+| `local` | Private codes | Paired |
+| `uniform` | Exchange four values per peer | Equal |
+
+All arms have the same activity checks and per-bin taper. The two joint
+models have identical inference operations. An improvement over `local`
+tests communication. An improvement over `uniform` tests the weighting.
+Both controls receive identical physical remixes.
+
+### Fit, recover and measure
+
+Use the same 1,120 ordinary training excerpts from 70 artists, 280 solo
+inputs, 280 missing sources, 280 fades and 280 cuts as the mask study.
+Add three polarity remixes for each of the 560 isolation examples, using
+its ordinary music as the starting point. The 3,920 waveforms form
+four equal shards. Each update receives the first ordinary example,
+its isolation control, three remixes of the first ordinary example, the
+second ordinary example and its transition control, in that order.
+
+Keep all experimental updates on the registered CUDA device. Each model
+uses 2,240 AdamW steps, an 80-step warm-up to 0.004 and cosine decay to
+0.0002. Rebuild each cached shard from the registered addresses and check
+its hashes on recovery. Save model weights, Adam moments, moving averages,
+random state, history and feature digests every 20 updates and around
+the two replay steps. Verify identical restored updates at 2 and 1,121.
+Use the final 0.98 EMA for comparison. A GPU failure stops the fit and
+leaves the most recent completed checkpoint available for a later restart.
+
+```sh
+python -m stemgenrt.coded_masks_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.coded_masks_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.coded_masks_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Evaluate the same 213 development artists and 106 artist pairs. Verify
+the original 5,110 release waveforms against the stored hashes. Compare
+the weighted and uniform joint arms on paired artist excerpts and report
+each stem separately. Retain the comparisons with the original joint
+masks and the tests on solos, mutes, cue points, fades and hard cuts.
+These development panels include previously evaluated recordings.
+
+Playback adds 2,412 trainable parameters and 689,472 dense multiply-adds
+per hop to the three specialists. It uses their current stereo masks
+and the frame activity checks. The 13 states, 128-sample alignment, one
+flush hop and physical residual Other are unchanged. The [parallel worker
+layout](deployment-optimization.md#parallel-synthesis-for-joint-mask-models)
+accepts the joint graph. Measure the actual host before considering
+deployment.
+
+### Faders on individual decks and on a mixed transition
+
+Use `stemgenrt.deck_faders.measure_direction` on CUDA with a registered
+plan, two pairs of dry stereo audio and four references including pre-roll,
+and a renderer. The renderer receives a label, a mixture and reference
+stems. Give each model only the mixture. Start with fresh state, flush
+the final hop, and return a mapping from model names to aligned outputs
+in the same order for every stream. Use the references to check scoring
+alignment. Repeat with the two tracks reversed on independent excerpts.
+
+Take the physical mixture as the signal with all faders open. Transfer
+a set of stems from A to B by adding those estimates from A to the dry
+signal of B and subtracting the corresponding estimates from B. Compare
+with the identical operation on references. For example, a vocal swap
+keeps the accompaniment of B and plays the singing from A. A rhythm
+swap replaces Drums and Bass together. Neither operation presumes that
+the four labels add exactly to the physical recording.
+
+The seven nonempty subsets of Drums, Bass and Vocals cover all binary
+fader settings up to taking a complement and excluding silence and
+passthrough. For a fixed move, summing the relevant error waveforms
+before squaring includes cancellation or reinforcement between stems.
+If e is the three-component vector of errors, the reported Gram matrix
+sums e times its transpose over both channels and the selected samples.
+For fixed gains relative to Other, the quadratic form of that matrix
+gives the error energy. For swaps use e from A minus e from B.
+
+Compare independent deck estimates mixed after separation with estimates
+made from the same crossfade or hard cut after mixing. Each comparison
+uses a common fader setting on the transition and runs both paths on the
+same aligned samples. Report each complete passage and the first 4,096
+samples separately. Sum swap errors and dry energies for the two directions
+of each artist pair before dividing. Use the combined energy of the two
+dry signals for swaps and the physical master energy for transitions.
+The experiment measures output errors. It does not establish simultaneous
+two-deck deadline performance or subjective preference.

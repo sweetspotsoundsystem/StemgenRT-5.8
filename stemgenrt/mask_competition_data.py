@@ -196,11 +196,11 @@ def _cache(peers,dry,refs,start,guard):
     return tuple(v.contiguous() for v in (*masks,spectrum,wave,dry,truth))
 
 
-def check(rows,batch):
+def check(rows,batch,*,expected=2):
     steps = SAMPLES//HOP+1
     shapes = [(batch,steps,513,4)]*3+[(batch,2,steps,513),(batch,2,SAMPLES+HOP),
                                      (batch,2,SAMPLES),(batch,4,2,SAMPLES)]
-    if (batch!=2 or len(rows)!=7 or any(v.device!=DEVICE or v.shape!=shape or v.requires_grad
+    if (batch!=expected or len(rows)!=7 or any(v.device!=DEVICE or v.shape!=shape or v.requires_grad
             or v.is_inference() or not v.is_contiguous() or not torch.isfinite(v).all()
             or v.dtype!=(torch.complex64 if i==3 else torch.float32)
             for i,(v,shape) in enumerate(zip(rows,shapes,strict=True)))):
@@ -227,7 +227,7 @@ def predict(peers,rows,adapter=None,cues=None):
     return stream.combine(dry,[v[...,HOP:] for v in out])
 
 
-def prepare(p,peers,shard,*,capture_fn=capture):
+def prepare(p,peers,shard,*,capture_fn=capture,expand=None):
     require_cuda(p)
     if type(shard) is not int or not 0<=shard<SHARDS:
         raise ValueError("Unexpected shard")
@@ -252,6 +252,8 @@ def prepare(p,peers,shard,*,capture_fn=capture):
         donor = row["donor"]
         if donor is None:
             dry,reference = (x.to(DEVICE) for x in base.example(media[i],("natural",row["view"])))
+            if expand is not None:
+                dry,reference = expand(dry,reference)
         else:
             if donor not in ids or p["schedule"][donor]["artist"]==row["artist"]:
                 raise ValueError("Invalid donor")
