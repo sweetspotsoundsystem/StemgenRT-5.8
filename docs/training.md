@@ -2818,3 +2818,84 @@ per hop, including the two time-varying filter applications. This count
 excludes pointwise calculations, reductions and scheduling. Verify complete
 playback latency and listen on the intended host before considering a change
 to the default system.
+
+## Conditioning stereo mask exchange on recurrent context
+
+The three frozen separators estimate Drums, Bass and Vocals. The additional
+readout sees each complex stereo mask, the carrier levels and phase cues,
+and the corresponding band from the final recurrent layer. This gives a
+worker access to earlier musical events through its own existing state.
+The recurrent path always receives the original independent input.
+
+For each specialist, divide the band vector by its root mean square with
+a variance floor of 0.000001 added before taking the square root. Project
+to 16 values without bias, apply a hyperbolic tangent and scale by 0.5.
+Expand this description to frequency bins using that specialist's own
+partition. Bass has 17 bands and the other two specialists have 20 each.
+Add the result before the first SiLU of the stereo mask competition.
+The learned frequency biases retain the original 20-band grid.
+
+Each model keeps the per-bin taper that makes zero and unity fixed
+points of the correction. Cap the real and imaginary components separately
+at 0.25 before applying the tapers. For the two protected arms, also
+estimate source power and power of the difference from the mixture.
+Use both channels of the current spectrum, weighted by squared carrier
+magnitude and normalized by total carrier power. Map each fraction to a
+value between zero and one using a cubic smoothstep from 0.0002 to 0.0125.
+Multiply the smaller of the two confidence values by the larger source
+confidence of the two peers. An isolated active specialist therefore
+retains its original mask when both peer confidences are zero.
+
+| Arm | Per-bin messages | Frame protection |
+| --- | --- | --- |
+| `joint` | Eight private features and four from each peer | Enabled |
+| `local` | Sixteen private features | Same three activity estimates as joint |
+| `open` | Same routing as joint | Disabled |
+
+The matched comparison measures the benefit of exchanging detailed codes
+given the same activity information. The estimates omit the independent
+Drums waveform branch. Overlap synthesis also retains past corrections.
+Measure actual solo and mute behavior separately on the emitted signal.
+
+### Fitting and recovery
+
+Use the registered stereo mask schedule and 70 training artists. Preserve
+the 1,120 ordinary examples, 280 solos, 280 physical mutes, 280 equal-power
+fades and 280 hard cuts. Verify every source, input, artist exclusion,
+parent model and prior measurement against the plan. Cache the original
+masks, spectrum, Drums waveform, corresponding recurrent features, physical
+input and targets on the registered GPU. Retain one extra synthesis frame
+for the overlap. Rebuild all four shards from the same addresses on an
+authorized restart.
+
+Use identical initialization and example order for the three arms.
+Each arm takes 2,240 AdamW updates with an 80-step warm-up to 0.004 and
+cosine decay to 0.0002. Keep the stricter isolation time-domain floor from
+the adaptive filter experiment. The ordinary, transition and spectral
+terms use their previous normalizations. Save model, optimizer, EMA,
+random state, history and cache checksums every 20 updates and at the
+replay boundaries. Verify exact restart at updates 2 and 1,121. Use the
+final 0.98 EMA for evaluation. Every fit and optimizer step requires CUDA.
+If the registered GPU becomes unavailable, stop and retain the last
+complete checkpoint.
+
+```sh
+python -m stemgenrt.contextual_masks_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.contextual_masks_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.contextual_masks_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Evaluate the 213 artists and 106 artist pairs from the four registered
+development panels. Verify all 5,110 release waveforms against the protected
+Drums evaluation. Compare per-artist natural results, control errors,
+cue starts, fades and abrupt cuts against the release and private-code arm.
+Keep the open arm secondary. Report the paired change against the earlier
+joint mask model on the same passages. The comparison includes changes
+to context, activity protection and control loss. The development panels
+include recordings used in earlier analyses.
+
+Each model adds 6,764 parameters and 772,672 dense multiply-adds per hop.
+The 13 states, 128-sample graph alignment, single flush hop and physical
+residual Other are unchanged. For a joint export, follow the
+[worker scheduling instructions](deployment-optimization.md#parallel-synthesis-for-joint-mask-models).
