@@ -2899,3 +2899,119 @@ Each model adds 6,764 parameters and 772,672 dense multiply-adds per hop.
 The 13 states, 128-sample graph alignment, single flush hop and physical
 residual Other are unchanged. For a joint export, follow the
 [worker scheduling instructions](deployment-optimization.md#parallel-synthesis-for-joint-mask-models).
+
+## Phase agreement across the two analysis windows
+
+A stationary note can fall between Fourier bins. The long and short
+analysis windows also weight samples at different times. Comparing their
+phases directly can make a constant note look like an abrupt change.
+This experiment estimates what the short-window coefficient would be
+if the nearby long-window peaks continued at constant pitch.
+
+The estimator reads the existing 1,024-point mixture spectrum and the
+4,096-point Bass spectrum. Both end at the current hop. For every channel
+and short bin k, consider the five long bins nearest 4k, skipping positions
+outside DC and Nyquist. Weight each candidate by its magnitude above 7/8
+of the largest magnitude in the neighborhood, clipped at zero. Normalize
+with a floor of 1e-12 added to the sum. Blending the nearly tied peaks
+keeps flat-spectrum impulses from switching phase when FFT rounding differs.
+
+For each candidate with magnitude M and neighbors L and R, approximate
+the fractional offset u by 2(R − L) divided by 2M + L + R + 1e-10.
+Clamp u to half a bin in either direction and use zero at DC and Nyquist.
+For a candidate at long bin j, let d = j − 4k + u. Rotate its coefficient
+by πu + Dd and multiply by G(1 + Au² + Bu⁴)(1 − Cd²).
+
+* G is the ratio of the analysis window sums.
+* D is 2π times the short window’s weighted mean sample position relative
+  to the right boundary, measured in units of 4,096 samples.
+* C is 2π² times the variance of those same positions.
+* A = π²/6 − 1 and B = 7π⁴/360 − π²/6 approximate the inverse Hann response.
+
+Let z be the weighted mean of these projected coefficients and Q their
+weighted mean squared magnitude. Let x be the actual short coefficient and
+P its squared magnitude. Normalize by P + Q plus 1e-6 times the mean of
+P + Q across the channel’s bins and a floor of 1e-9. The level cue uses
+P − Q. Signed agreement uses twice the real part of x times the conjugate
+of z. The unsigned control uses twice the square root of PQ. These are
+local measurements of spectral change. They do not assign a source identity.
+
+| Arm | Information shared between windows | Per-bin messages |
+| --- | --- | --- |
+| `joint` | Relative power and signed agreement | Four values from each peer |
+| `local` | Relative power and signed agreement | Private codes only |
+| `magnitude` | Relative power and unsigned agreement | Four values from each peer |
+
+A separate linear projection of the four cross-window values adds to
+each specialist's original stereo mask and carrier embedding before the
+first SiLU. All arms use the same three frame activity estimates and the
+same taper near zero and unity. Only synthesis tails carry their previous
+corrections. The recurrent layers remain frozen.
+
+### Training and evaluation
+
+Use the registered mask study schedule of 70 artists. For each of four
+shards, cache the original complex masks, short spectrum, Drums waveform,
+six physical measurements per bin, physical mixture and references. Each
+arm selects four of those measurements. The 1,120 ordinary excerpts pair
+with 280 isolated sources, 280 physical mutes, 280 fades and 280 hard cuts.
+Retain one preceding synthesis frame for overlap. Rebuild and verify each
+shard from the same addresses after an authorized restart.
+
+Use identical initialization and example order for the three arms.
+Each arm takes 2,240 AdamW updates with an 80-step warm-up to 0.004 and
+cosine decay to 0.0002. Keep the stricter isolation time-domain floor from
+the adaptive filter experiment. The ordinary, transition and spectral
+terms use their previous normalizations. Save model, optimizer, EMA,
+random state, history and cache checksums every 20 updates and at the
+replay boundaries. Verify exact restart at updates 2 and 1,121. Use the
+final 0.98 EMA for evaluation. Every fit and optimizer step requires CUDA.
+If the registered GPU becomes unavailable, stop and retain the last
+complete checkpoint.
+
+```sh
+python -m stemgenrt.coherent_masks_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.coherent_masks_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.coherent_masks_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Evaluate the 213 artists and 106 artist pairs from the four registered
+development panels. Verify all 5,110 release waveforms against the protected
+Drums evaluation. Compare per-artist natural results, control errors,
+cue starts, fades and abrupt cuts against the release and private-code arm.
+Report the paired difference between signed and unsigned agreement
+for the four-stem mean and each source. Compare the signed joint model
+with the earlier joint masks on the same artist excerpts separately.
+The four panels include previously evaluated recordings.
+
+The readout adds 2,604 parameters and 787,968 dense multiply-adds per hop.
+The interpolation also uses elementwise math and indexing. Time the full
+implementation on the target hardware. The 13 states, graph alignment,
+single flush hop and physical residual Other stay unchanged. For a joint
+export, follow the [worker scheduling instructions](deployment-optimization.md#parallel-synthesis-for-joint-mask-models).
+
+### Private listening comparisons
+
+Use `stemgenrt.blind_audition.prepare_case` with a group label, a fader
+action, a reference, a release estimate and a candidate estimate. Pass
+time-aligned stereo float32 arrays with shape (2, samples) at 44.1 kHz.
+Use identical input levels and crop boundaries. For a mute, subtract each
+version of the selected stem from the same delayed mixture. For a solo,
+pass the three versions of the stem itself. Use recordings you can process
+locally. A new page embeds the complete uncompressed audio for each case.
+
+```python
+from stemgenrt.blind_audition import prepare_case, save
+
+case = prepare_case("Track", "Solo Vocals", reference, release, candidate)
+save("listening.html", [case], labels=("Release", "Joint"))
+```
+
+The browser chooses A and B at load time and balances assignments across
+the trials. Each trio shares the same gain. Listen with R, A and B and
+use Space to pause. The player adds a short fade at each loop boundary.
+Record a choice for each case, including ties, before revealing the labels.
+Save a local results file before closing the tab to keep the votes. The
+player omits any data upload or score submission. It is a listening aid
+for short excerpts and does not measure live playback latency.

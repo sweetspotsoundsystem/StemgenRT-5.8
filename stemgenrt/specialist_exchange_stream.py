@@ -46,7 +46,7 @@ def encode(model,features,long,local,glob):
     return core.temporal_context(z,local,glob)
 
 
-def analyze(peers, audio, states, *, export=False):
+def analyze(peers, audio, states, *, export=False, return_long=False):
     """Compute one carrier, the long Bass evidence, and the three private pre-mask tensors."""
     # State indices are 0..4 Drums, 5..8 Bass, 9..12 Vocals.
     short = torch.cat((states[0],audio),-1)
@@ -88,7 +88,9 @@ def analyze(peers, audio, states, *, export=False):
         emitted,next_tail = branch.synthesis.waveform(raw[:,None],states[4])
     later = (short[...,-896:].clone(),dl,dg,states[3],next_tail,
              long[...,-3968:].clone(),bl,bg,states[8],voice[...,-896:].clone(),vl,vg,states[12])
-    return (drums,bass,vocals),spectrum,emitted[:,0],later
+    result = (drums,bass,vocals),spectrum,emitted[:,0],later
+    # The readout may inspect the existing Bass transform without another FFT.
+    return (*result,wide) if return_long else result
 
 
 def affine(module, x):
