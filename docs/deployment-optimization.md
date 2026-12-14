@@ -175,3 +175,26 @@ of alignment with one flush block, a 256-sample algorithmic latency at
 44.1 kHz. Save all 15 states and isolate them by deck. Reset on a seek
 or restore a matching cue. Keep the graph outside the release manifest
 pending playback, host and listening checks.
+
+## Activity remix
+
+Keep the original thirteen states, the last four stereo estimates
+`[1,4,2,128]`, the last filter bank `[1,1,2,3,36]` and the previous
+31 feature rows `[1,31,24]`. The 1,984 additional FP32 values occupy
+7,936 bytes per deck. Save and restore all sixteen tensors together.
+History uses the original estimates and never reads revised output.
+After a seek use a matching saved state or reset the complete stream.
+
+The added readout and filter bank have 182,600 parameters and use
+315,904 dense multiply-accumulates per hop. This estimate excludes
+feature arithmetic, memory traffic and scheduling. The oldest feature
+is 31 hops behind the current one. The added lookahead is zero. The
+stream still has 128 samples of graph alignment, one flush hop and
+256 samples of algorithmic delay at 44.1 kHz.
+
+The separate linked-fader experiment needs access to both original
+and filtered audio on the same sample grid. A conventional four-stem
+export exposes only the final estimates. Retain the intermediate
+originals explicitly to test these controls. The validation helper
+synchronizes the device and is unsuitable for use in an audio callback.
+The release manifest and its 13-state API stay unchanged.
