@@ -3800,3 +3800,111 @@ Compare the joint model with the release and local control on all four
 panels. The separate joint versus pooled comparison measures the value
 of local waveform evidence. These repeated development panels cannot
 qualify a release or establish performance on new artists.
+
+## Exchange sound between pairs of stems
+
+The pairwise remix predicts six stereo changes, one for each pair of
+Drums, Bass, Vocals and Other. Adding a signal to one stem subtracts the
+same signal from its partner. The model limits each exchange using two
+possible targets for each output. An absent stem has a target of zero.
+A solo stem must equal the aligned dry signal. Both tests have to hold
+at once, even on a full mix.
+
+### Give every input three destinations
+
+The frozen specialists and filter predictor follow the adaptive remix.
+Keep the same mid and side filters, nine delays, feature dimensions,
+activity gate and interpolation across successive frames. Interpret the
+twelve filters in each mode as transfers. Every foreground head receives
+one contribution from each of the three other inputs. Its coefficient
+on its own input sends a contribution to Other. Subtract the return
+path to obtain one signed transfer per pair. These are the same twelve
+filter evaluations as before.
+
+Let x be the dry stereo output for one hop and y and z the two original
+stem estimates. Each is a vector of 256 samples. The eight samples at
+each edge follow a half cosine taper h. Start with a demand d equal to
+three times the tapered transfer. Average the three changes touching
+each stem at the end. The factor of three cancels that average when all
+transfers pass unchanged.
+
+### Limit a proposed transfer
+
+For an exchange u the two estimates become y + u and z − u. The largest
+increase in squared error over the four possible targets is
+
+    p = (y − z) / 2
+    b = y + z − x
+    E(u) = ‖u‖² + 2⟨p,u⟩ + |⟨x,u⟩| + |⟨b,u⟩|.
+
+This follows by taking the largest of four inner products with y, y − x,
+−z and x − z. A negative or zero value accepts the demand immediately.
+When a move along d alone cannot satisfy these constraints, allow a
+change in direction.
+
+Build a second admissible point −a. Project p away from x and b using
+the weighted dot product ⟨hr,s⟩. Apply the taper to the remaining vector
+to get v. The implementation repeats the projections to reduce rounding
+error when the directions are nearly parallel. Let m be the minimum
+inner product of v with the four vectors above. Define
+
+    r = clamp(m / (‖v‖² + 1e−5 (‖p‖² + ‖x‖²) + 1e−24), 0, 1)
+    a = r v
+    A = ‖a‖².
+
+Every one of the four inner products with a is at least A. Therefore
+E(−a) ≤ −A in exact arithmetic. The bound still holds if the
+projection is approximate.
+If the second point collapses to zero, a reduction along
+the original transfer remains possible.
+
+Slide from d toward −a. With Q = max(E(d), 0) and C = ‖d + a‖²,
+
+    E((1 − t)d − t a) ≤ (1 − t)Q − t A − t(1 − t)C.
+
+Use the first root in [0, 1] of the right side. For S = Q + A + C
+the smaller root is 2Q / (S + √(S² − 4CQ)). Compute the discriminant
+as (C − Q)² + A(A + 2C + 2Q), scaled by S². For the normalized square
+root use √(w + 1e−8) − 1e−4. This lower bound moves the result slightly
+farther inside the admissible interval. Keep t at most one. Use t = 0
+for Q = 0, and t = 1 for a positive Q with S below 1e−24.
+
+Each stem averages three allowed outputs. Convexity preserves both
+distance bounds. Reconstruct Other by subtraction. Check the final
+FP32 estimates, allowing 0.035 dB of rounding margin for each norm
+or distance. Keep all four original estimates if any check fails.
+An exact zero must stay zero. This cannot guarantee that an instrument
+present in a mix improves when a different instrument is muted.
+
+### Compare three variants
+
+- `joint` reads private features and two messages from the other specialists.
+- `local` has the same waveform inputs and limits with private neural features.
+- `orthogonal` uses the same messages as `joint`. Subtract
+  hx ⟨d,x⟩ / ⟨hx,x⟩ before limiting d. This removes the component along
+  the dry waveform. Floor the denominator at 1e−24. In nondegenerate
+  exact arithmetic the second point is also orthogonal to x. This
+  control tests whether changing that component helps.
+
+Use the adaptive remix training seed, optimizer, objective and smaller
+time-domain floor on physical interventions. Cache the original hop
+preceding each scored excerpt and its band features. Each of four
+shards contains 280 ordinary excerpts, 140 solo or mute inputs and
+140 transitions. Train each model on CUDA for four passes per shard
+with four inputs per batch, giving 2,240 updates. Verify regenerated
+features, repeat steps 2 and 1,121 from saved states exactly, and
+evaluate the final exponential moving averages.
+
+```sh
+python -m stemgenrt.pairwise_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.pairwise_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.pairwise_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Training and scoring require a registered plan and its bound GPU. Use
+the same 5,110 physical inputs across 213 development artists and 106
+pairs. Repeat 104 measurements. Keep the registered comparisons to the
+release and to the local control. Report the comparison to the
+orthogonal control separately. These panels have guided development
+and cannot establish a gain on a new catalog.

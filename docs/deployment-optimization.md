@@ -249,3 +249,27 @@ adaptive filter gives 154,628 additional parameters and 740,224
 multiply-accumulates per hop above the release. This estimate omits
 pointwise math, memory traffic and scheduling. Measure streaming output,
 state restoration and callback deadlines on the target system.
+
+## Stream the pairwise remix
+
+Use the experimental `pairwise_remix_export` graph with its own weights.
+The model reuses the three released specialists. The 13 original states,
+previous unmodified hop and previous filter coefficients are specific
+to the playing deck. Reset them together. The 1,240 extra FP32 values
+and the trained filters have the same shapes as in the adaptive remix,
+but the coefficients now describe directed transfers. Keep the models
+and their states separate.
+
+Each 128-sample call at 44.1 kHz may use the complete aligned output
+hop in its distance checks. The transfer stage adds no lookahead.
+Keep the original 256-sample signal latency and one-hop flush. Apply
+the user’s faders after separation. A prepared cue needs the correct
+state for its exact playback history.
+
+The model adds 148,040 learned parameters. The joint and local models
+add 312,064 dense multiply-accumulates per hop including the dot
+products in the distance checks. The orthogonal control adds 313,856.
+These counts omit elementwise operations, division, square roots, data
+movement and scheduling. Test the complete graph and all states at
+resets, cue changes and normal playback on the target host before use.
+The release defaults stay unchanged.
