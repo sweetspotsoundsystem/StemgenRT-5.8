@@ -1,6 +1,6 @@
 """Partition a trusted, joint 13-state FP32 mask export for two parallel stages.
 
-Only the recorded joint, contextual, phase-coherent and polarity-trained masks are accepted.
+Only the recorded joint, contextual, phase-coherent, polarity-trained and matrix masks are accepted.
 The children retain original nodes, tensors and names. Each call reads a
 single immutable state bank and commits the next bank after final assembly.
 """
@@ -19,7 +19,8 @@ OUTPUTS = ("separated_chunk",*("next_"+s for s in STATES))
 SCHEMAS = {"experimental-mask-competition-fp32-v1":"stereo-mask-competition-v1",
            "experimental-contextual-masks-fp32-v1":"contextual-stereo-masks-v1",
            "experimental-coherent-masks-fp32-v1":"phase-coherent-stereo-masks-v1",
-           "experimental-coded-masks-fp32-v1":"coded-stereo-masks-v1"}
+           "experimental-coded-masks-fp32-v1":"coded-stereo-masks-v1",
+           "experimental-matrix-masks-fp32-v1":"matrix-stereo-masks-v1"}
 STAGES = ((0,1,2),(3,4,5),(6,))
 
 

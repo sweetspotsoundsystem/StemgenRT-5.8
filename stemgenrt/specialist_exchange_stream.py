@@ -117,20 +117,36 @@ def decode(peers, bands, spectrum, waveform, tails, *, export=False, batched_gra
     return synthesize(peers,masks,spectrum,waveform,tails,export=export)
 
 
-def synthesis_frame(child,masks,spectrum,previous,*,export=False):
-    """Original spectral synthesis for one independently stateful source."""
+def masked_carrier(masks,spectrum,*,export=False):
+    """One diagonal complex multiplication on both channels."""
     if export:
         masks = masks.permute(0,2,3,1,4,5)
         a,b = spectrum[:,None,...,0],spectrum[:,None,...,1]
-        separated = torch.stack((a*masks[...,0]-b*masks[...,1],
-                                 a*masks[...,1]+b*masks[...,0]),-1)
+        return torch.stack((a*masks[...,0]-b*masks[...,1],
+                            a*masks[...,1]+b*masks[...,0]),-1)
+    coeff = torch.view_as_complex(masks.contiguous()).permute(0,2,3,1,4)
+    return spectrum[:,None]*coeff
+
+
+def coefficients(masks,spectrum,*,export=False):
+    """A tuple adds the off-diagonal pair before the single inverse transform."""
+    if isinstance(masks,tuple):
+        direct,other = masks
+        return (masked_carrier(direct,spectrum,export=export)
+                +masked_carrier(other,spectrum.flip(1),export=export))
+    return masked_carrier(masks,spectrum,export=export)
+
+
+def synthesis_frame(child,masks,spectrum,previous,*,export=False):
+    """Spectral synthesis for one independently stateful source."""
+    separated = coefficients(masks,spectrum,export=export)
+    if export:
         frames = _IRFFT1024.apply(separated.reshape(2,513,2))
         f = frames[...,768:].reshape(1,1,2,256)*child.synthesis.spectral_window
         emitted = (f[...,:H]+previous)/child.synthesis.spectral_denominator
         tail = f[...,H:]
     else:
-        masks = torch.view_as_complex(masks.contiguous()).permute(0,2,3,1,4)
-        emitted,tail = child.synthesis.spectral(spectrum[:,None]*masks,previous)
+        emitted,tail = child.synthesis.spectral(separated,previous)
     return emitted[:,0],tail
 
 

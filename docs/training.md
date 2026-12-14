@@ -3150,3 +3150,114 @@ of each artist pair before dividing. Use the combined energy of the two
 dry signals for swaps and the physical master energy for transitions.
 The experiment measures output errors. It does not establish simultaneous
 two-deck deadline performance or subjective preference.
+
+## Learn complex stereo matrices at the existing hop
+
+A diagonal mask always produces zero in an output channel when the
+corresponding mixture coefficient vanishes. An instrument and another
+sound might have cancelled there even though both are present in
+the opposite channel. This experiment lets an output use either input
+channel before the existing inverse transform.
+
+For each source, bin and output ear, add two learned complex corrections.
+The first multiplies the same input ear and the second multiplies the
+opposite ear. The original complex mask stays on the diagonal. The
+resulting two by two matrix is specific to that source and frequency.
+Synthesize each source once. Keep the Drums waveform branch unchanged.
+Subtract Drums, Bass and Vocals from the delayed dry signal to obtain Other.
+
+### Inputs and controls
+
+Give the receiving ear its own complex mask first, followed by the mask
+of the opposite ear. Append the two normalized log levels in the same
+order and the real and imaginary parts of normalized stereo coherence.
+Reverse the sign of the imaginary part when the ears exchange roles.
+Both ears use the same learned weights. The controller is equivariant
+to swapping the stereo channels of both its inputs and the supplied
+masks. This property need not hold for the upstream specialists.
+
+Each specialist produces ten values per bin and ear. Keep four values
+private and send three to each peer. Pass the ten incoming values
+through a linear layer with SiLU and a zero-initialized four-value
+readout. Each variant uses 1,332 trainable parameters and 677,160
+additional dense multiply-accumulates per hop. Compare three variants.
+
+| Arm | Input to the readout | Second correction multiplies |
+| --- | --- | --- |
+| `joint` | Shared codes | Opposite ear |
+| `local` | Own codes | Opposite ear |
+| `diagonal` | Shared codes | Same ear |
+
+All variants use the same frame activity checks and physical stereo
+evidence. The local arm still receives the shared activity gates.
+The comparison with local measures the contribution of mask messages.
+Compare joint directly with diagonal to test the use of cross-channel
+synthesis. Both have the same number of predicted coefficients. In
+the diagonal control both corrections multiply the same carrier, so
+its effective output space is smaller.
+
+Limit each real component of each correction to 0.25 divided by the
+square root of two, using tanh. Let r be the existing per-ear taper,
+twice the distance to the nearer of zero and unity clipped at one.
+Use r plus half the opposite taper times (1 − r). If both ears are
+at anchors, the bin cannot move. Multiply the second correction by
+the receiving ear's mixture power divided by 0.0001 times the sum of
+both channels' powers plus 1e-12, capped at one. Powers are summed
+within the current frame. A silent ear receives no cross-channel
+correction. A cancellation at a single frequency can still be filled
+from the other ear when the channel is active elsewhere.
+
+### Matched training and recovery
+
+Start with the three frozen EMA specialists under the checksum-bound
+study plan. Use the same artist-disjoint inventory, order and physical
+interventions as the stereo mask competition. Each shard holds 280
+natural excerpts and their 280 controls. Across four shards the controls
+include 280 each of solos, missing stems, fades and cuts. Cache the
+unmodified masks, stereo spectrum and Drums waveform contribution.
+Include the frame preceding the scored interval to obtain the correct
+synthesis overlap.
+
+Use the same log relative waveform and compressed complex spectrum
+objective for all arms. Weight the two terms 85% and 15%, with 80%
+of the example weight on natural audio. Use the 1e-7 time-domain
+floor for the single isolation example in each batch. Train on
+the registered CUDA device, with four passes per shard and 2,240
+AdamW steps per arm. The cosine learning rate peaks at 0.004 after
+80 steps and ends at 0.0002. Keep the final moving average with
+decay 0.98.
+
+```sh
+python -m stemgenrt.matrix_masks_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.matrix_masks_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+```
+
+Recovery records include all three networks, optimizer states, moving
+averages, random states, data history, cache hashes, runtime and cursor.
+Save atomically every 20 steps and at the repeated updates. Replay
+steps 2 and 1,121 to verify exact restoration. Use the identical plan
+and verified sources on an authorized GPU when resuming a partial fit.
+No optimizer or evaluation of recordings runs on CPU.
+
+### Comparison and playback
+
+Reproduce the same release outputs across the four studio and commercial
+development panels. The 213 artists and 106 disjoint pairs of artists
+supply 5,110 inputs under natural playback, cue changes, source controls
+and transitions. Repeat the first artist and first pair in each panel
+for exact replay. Report changes over the release, local control,
+diagonal control and earlier joint masks on matched references. Apply
+the registered quality, individual stem, stability, coverage and
+computation requirements to the primary joint model. Only the
+matched comparison with diagonal can isolate the value of routing a
+second carrier. All panels have already been used during development.
+
+Use `matrix_masks_export.load_fitted` to restore one final model and
+`matrix_masks_export.export_fp32` for the experimental graph. It keeps
+13 state tensors and the 128-sample hop at 44.1 kHz. There is no
+additional lookahead or transform. The two complex products are summed
+before each inverse transform. Start with zero state, drop the first
+emitted hop and flush with one zero hop. Reset on seek. The dense
+operation count excludes elementwise work, memory movement and
+scheduling. Native timing and listening checks remain necessary before
+considering deployment.
