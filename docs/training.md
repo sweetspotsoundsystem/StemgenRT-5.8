@@ -3624,3 +3624,97 @@ interval and that of Vocals and Other, using zero for overlap. Both
 controls retain the release when one fader moves from neutral. Evaluate
 the mixed signal as the faders move. Each method can change its output
 depending on the other faders.
+
+## Rotate the emitted stereo samples while preserving the dry hop
+
+The rotation remix tests whether an adaptive filter can improve ordinary
+separation while keeping the original behavior on isolated inputs.
+Each hop is a vector of 256 numbers, formed from 128 samples on each of
+two channels. Use one transformation for all four source estimates in
+that hop. It reads the three frozen specialists, their nine-tap filter
+proposals and the physical dry hop.
+
+### A common change for every stem
+
+Let x be the aligned dry signal. An orthogonal matrix Q with Qx = x
+preserves the sum of the original estimates. For an absent source, the
+squared error is the estimate's squared norm. For a solo input it is
+the squared distance from the estimate to x. The rotation preserves both
+quantities. The average of the original and the rotated signals can also
+reduce them. For any u,
+
+    ‖(u + Qu)/2‖² = ‖u‖² − ‖u − Qu‖²/4.
+
+This equality applies to each complete hop in exact arithmetic. When
+one source is removed from a mixture, the other three references can
+still be complicated waveforms. The argument gives no protection for
+their individual errors. Keep those measurements in the screen.
+
+### Construct three low-rank rotations
+
+Use three source contrasts, in order, with D, B, V and O standing for
+Drums, Bass, Vocals and residual Other.
+
+1. (D + B − V − O) / 2
+2. (D − B) / √2
+3. (V − O) / √2
+
+Use the original contrast and the change in that contrast proposed by
+the filters. For each vector z, subtract its projection on x under a
+taper h, then apply h. This gives
+
+    Pz = h (z − x ⟨hx,z⟩ / ⟨hx,x⟩).
+
+The first and last samples are fixed. Use zero directions when the
+weighted dry energy is below 1e−24. With u the projected contrast and v
+its projected change, form
+
+    q = ‖u‖² + 1e−4 ‖x‖² + 1e−12
+    a = u / √q
+    b = k v / √(q + 4 ‖v‖²)
+    K = baᵀ − abᵀ
+    m = ‖a‖² ‖b‖² − ⟨a,b⟩².
+
+The Cayley transform (I + K)(I − K)⁻¹ is I + 2(K + K²)/(1 + m).
+Apply it using vector inner products. Build all three planes from the
+original hop and apply the rotations in the stated order. The product
+is Q.
+
+- `joint` uses shared specialist features, k = 1 and the average of the
+  original and rotated waveforms.
+- `local` has the same physical waveforms and half step, with private
+  features from each specialist.
+- `rigid` uses shared features, k = 0.5 and the complete rotation.
+  Both joint variants have the same first derivative at zero proposed
+  change.
+
+Rebuild Other from the physical mixture in FP32. Check the squared
+norms and squared distances from dry for all four actual outputs. If
+any increase exceeds 0.035 dB, revert the complete hop. At an original
+squared norm below 1e−24 require exact agreement for that vector.
+This rounding check also covers cancellation in the residual.
+
+### Fit, recover and compare
+
+Use the adaptive remix training seed and the same frozen peers, cached
+original samples and preceding filter input. Each of four shards has
+280 ordinary examples, 140 interventions and 140 transitions. Make four
+passes over each shard for 2,240 GPU updates per arm. The projections start at
+zero. Use the adaptive remix targets, learning-rate schedule and physical
+intervention floor. Validate every regenerated shard digest and replay
+steps 2 and 1,121 exactly from checkpoints. Compare final moving averages.
+
+```sh
+python -m stemgenrt.rotation_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.rotation_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.rotation_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the private registered plan and bound GPU. Check the earlier release
+on all 5,110 inputs, repeat 104 measurements and compare all three arms
+on 213 artists and 106 pairs. The primary test compares the joint half
+step with the release and the local half step on each of four panels.
+Compare the rigid control separately. These panels contain familiar
+recordings. They cannot establish quality on unseen artists or qualify
+a playback device.
