@@ -11,8 +11,8 @@ from . import band_export, specialist_export
 from ._export.helpers import model_state_sha256, sha
 
 
-def interface(model):
-    if type(model) is not stream.StreamingExchange or any(x.training for x in model.modules()):
+def interface(model,model_type=stream.StreamingExchange):
+    if type(model) is not model_type or any(x.training for x in model.modules()):
         raise ValueError("Expected an evaluation-mode exchange model")
     stream.verify(model.peers)
     names = [k+"_"+s for k in link.SOURCES for s in model.peers[k].state_names]
@@ -28,8 +28,9 @@ def interface(model):
 
 
 class Wrapper(nn.Module):
-    def __init__(self,model):
+    def __init__(self,model,render=stream.render):
         super().__init__()
+        self.render = render
         self.peers = nn.ModuleDict()
         for k in link.SOURCES:
             exporter = band_export if k=="vocals" else specialist_export
@@ -37,22 +38,29 @@ class Wrapper(nn.Module):
         self.adapter = copy.deepcopy(model.adapter).cpu().eval().requires_grad_(False)
 
     def forward(self, audio_chunk, *states):
-        outputs,updated = stream.render(self.peers,self.adapter,audio_chunk,states,export=True)
+        outputs,updated = self.render(self.peers,self.adapter,audio_chunk,states,export=True)
         return outputs,*updated
 
 
 def export_fp32(model,destination):
     """Write a separate experimental graph. Do not overwrite production assets."""
+    return export_adapter(model,destination,model_type=stream.StreamingExchange,
+                          inspect=link.inspect_adapter,render=stream.render,
+                          schema="experimental-specialist-exchange-fp32-v1")
+
+
+def export_adapter(model,destination,*,model_type,inspect,render,schema):
+    """Verify the selected model family and check the complete one-hop interface."""
     import onnx
     path = Path(destination)
     if path.exists() or path.is_symlink():
         raise ValueError("Expected a new graph destination")
-    contract = interface(model)
-    info = link.inspect_adapter(model.adapter,model.adapter.arm)
+    contract = interface(model,model_type)
+    info = inspect(model.adapter,model.adapter.arm)
     before = model_state_sha256(model)
     devices = sorted({v.device.index for v in model.parameters() if v.is_cuda})
     with torch.random.fork_rng(devices=devices),torch.no_grad():
-        wrapper = Wrapper(model).eval()
+        wrapper = Wrapper(model,render).eval()
         fake = tuple(torch.zeros(x,dtype=torch.float32) for x in contract["input_shapes"])
         import io
         target = io.BytesIO()
@@ -62,7 +70,7 @@ def export_fp32(model,destination):
         graph = onnx.load_model_from_string(target.getvalue())
     if model_state_sha256(model)!=before:
         raise ArithmeticError("Export mutated model parameters")
-    meta = dict(schema="experimental-specialist-exchange-fp32-v1",model_sha256=before,
+    meta = dict(schema=schema,model_sha256=before,
                 interface=contract,architecture=info,native_host_qualified=False)
     onnx.helper.set_model_props(graph,{"stemgenrt.experimental":json.dumps(meta,sort_keys=True)})
     onnx.checker.check_model(graph,full_check=True)

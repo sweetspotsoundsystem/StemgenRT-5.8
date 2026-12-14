@@ -110,11 +110,16 @@ def mask_train(core,x):
 
 def decode(peers, bands, spectrum, waveform, tails, *, export=False, batched_grad=False):
     """Apply the original frozen mask maps and overlap once per specialist."""
+    masks = tuple(mask_train(peers[k].backbone,x) if batched_grad else peers[k].backbone.decode_masks(x)
+                  for k,x in zip(link.SOURCES,bands,strict=True))
+    return synthesize(peers,masks,spectrum,waveform,tails,export=export)
+
+
+def synthesize(peers, decoded, spectrum, waveform, tails, *, export=False):
+    """Apply three aligned complex masks to the same carrier without changing the waveform branch."""
     outputs,new = [],[]
-    for source,x,previous in zip(link.SOURCES,bands,tails,strict=True):
+    for source,masks,previous in zip(link.SOURCES,decoded,tails,strict=True):
         child = peers[source]
-        core = child.backbone
-        masks = mask_train(core,x) if batched_grad else core.decode_masks(x)
         if export:
             masks = masks.permute(0,2,3,1,4,5)
             a,b = spectrum[:,None,...,0],spectrum[:,None,...,1]
@@ -172,24 +177,21 @@ def render(peers,adapter,x,states,*,export=False):
     return combine(physical,outputs),updated
 
 
-class StreamingExchange(nn.Module):
+class StreamingAdapter(nn.Module):
     """Flat state order follows the independent interface, then optional previous messages."""
     hop_samples = graph_alignment_samples = H
     flush_hops = 1
 
-    def __init__(self, peers, adapter):
+    def __init__(self, peers, adapter, inspect):
         super().__init__()
         verify(peers)
-        link.inspect_adapter(adapter,adapter.arm)
+        inspect(adapter,adapter.arm)
         self.peers = nn.ModuleDict(peers)
         self.adapter = adapter
         self.eval().requires_grad_(False)
 
     def initial_state(self,batch):
         return begin(self.peers,batch,self.adapter)
-
-    def forward(self,x,*states):
-        return render(self.peers,self.adapter,x,states or self.initial_state(x.size(0)))
 
     @torch.inference_mode()
     def separate(self,x,block=32768):
@@ -203,3 +205,12 @@ class StreamingExchange(nn.Module):
             y,state = self(segment,*state)
             pieces.append(y)
         return torch.cat(pieces,-1)[...,H:n+H]
+
+
+class StreamingExchange(StreamingAdapter):
+    """Communication between band features before mask decoding."""
+    def __init__(self,peers,adapter):
+        super().__init__(peers,adapter,link.inspect_adapter)
+
+    def forward(self,x,*states):
+        return render(self.peers,self.adapter,x,states or self.initial_state(x.size(0)))

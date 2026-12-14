@@ -46,7 +46,7 @@ def _step(peers,adapters,x,states):
     return results,new
 
 
-def _audit_step(peers,adapters,x,states,y,next_states):
+def _audit_step(peers,adapters,x,states,y,next_states,*,playback=stream.render):
     """Independently run the original unmodified specialists and each complete branch."""
     original = []
     dry = None
@@ -64,27 +64,28 @@ def _audit_step(peers,adapters,x,states,y,next_states):
         raise ArithmeticError("Unmodified specialist waveform changed")
     for arm,model in adapters.items():
         held = tuple(v.clone() for v in states[arm])
-        test,after = stream.render(peers,model,x,held)
+        test,after = playback(peers,model,x,held)
         if not torch.equal(test,y[arm]) or any(not torch.equal(t,u) for t,u in zip(next_states[arm],after,strict=True)):
             raise ArithmeticError("Batched measurement differs from separate playback")
 
 
 @torch.no_grad()
-def render(p,peers,adapters,dry,audit):
+def render(p,peers,adapters,dry,audit,*,family=link,step_fn=_step,playback=stream.render):
+    methods = ("release",*family.ARMS)
     require_cuda(p)
-    if (tuple(adapters)!=link.ARMS or dry.device!=DEV or dry.dtype!=torch.float32
+    if (tuple(adapters)!=family.ARMS or dry.device!=DEV or dry.dtype!=torch.float32
             or dry.shape[:2]!=(1,2) or dry.size(-1) not in (data.LENGTH,data.SAMPLES)):
         raise ValueError("Invalid physical CUDA example")
-    state = {k:stream.begin(peers,1,adapters.get(k)) for k in METHODS}
-    parts = {k:[] for k in METHODS}
+    state = {k:stream.begin(peers,1,adapters.get(k)) for k in methods}
+    parts = {k:[] for k in methods}
     padded = F.pad(dry,(0,HOP))
     for x in padded.split(data.BLOCK,dim=-1):
         require_cuda(p)
-        ys,next_states = _step(peers,adapters,x,state)
+        ys,next_states = step_fn(peers,adapters,x,state)
         if audit:
-            _audit_step(peers,adapters,x,state,ys,next_states)
+            _audit_step(peers,adapters,x,state,ys,next_states,playback=playback)
         state = next_states
-        for k in METHODS:
+        for k in methods:
             parts[k].append(ys[k])
     outputs = {k:torch.cat(rows,-1)[...,HOP:] for k,rows in parts.items()}
     for y in outputs.values():
@@ -103,8 +104,20 @@ def energies(dry,target,signals,n):
     return dict(mix=power(dry),target=[power(target[0,j]) for j in range(4)],error=errors)
 
 
+def measured(x,truth,raw,start):
+    """Use the same measured output samples for every readout."""
+    signals = {k:v[...,start:] for k,v in raw.items()}
+    dry,target = x[...,start:],truth[...,start:].to(DEV)
+    if any(t.device!=DEV for t in (*signals.values(),dry,target)) or dry.shape[-1]!=data.SAMPLES:
+        raise ValueError("Scoring must use the same CUDA samples")
+    return dict(whole=energies(dry,target,signals,data.SAMPLES),
+            first=energies(dry,target,signals,RULE["first_samples"]),
+            input=data.digest([x]),aligned=data.digest([dry,target]),
+            outputs={k:data.digest([v]) for k,v in signals.items()})
+
+
 @torch.no_grad()
-def evaluate(p,peers,adapters,media,audit=False):
+def evaluate(p,peers,adapters,media,audit=False,*,render_fn=render):
     require_cuda(p)
     if len(media)!=2:
         raise ValueError("Need both preceding passages")
@@ -114,15 +127,8 @@ def evaluate(p,peers,adapters,media,audit=False):
         for key,wave,truth,start in clips(a,media[1-i]):
             require_cuda(p)
             x = wave.to(DEV)
-            raw = render(p,peers,adapters,x,audit and key in ("natural","cold","jump"))
-            signals = {k:v[...,start:] for k,v in raw.items()}
-            dry,target = x[...,start:],truth[...,start:].to(DEV)
-            if any(t.device!=DEV for t in (*signals.values(),dry,target)) or dry.shape[-1]!=data.SAMPLES:
-                raise ValueError("Scoring must use the same CUDA samples")
-            tests[key] = dict(whole=energies(dry,target,signals,data.SAMPLES),
-                    first=energies(dry,target,signals,RULE["first_samples"]),
-                    input=data.digest([x]),aligned=data.digest([dry,target]),
-                    outputs={k:data.digest([v]) for k,v in signals.items()})
+            raw = render_fn(p,peers,adapters,x,audit and key in ("natural","cold","jump"))
+            tests[key] = measured(x,truth,raw,start)
         if (tuple(tests)!=VIEWS or len({tests[k]["aligned"] for k in ("natural","cold","jump")})!=1
                 or tests["natural"]["input"]==tests["cold"]["input"]
                 or (tests["natural"]["input"]==tests["jump"]["input"]
