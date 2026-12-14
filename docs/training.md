@@ -3382,3 +3382,108 @@ a 128-sample hop and 44.1 kHz stereo input. Start from zero state, drop
 the first hop and flush with one zero hop. Reset on seek. No fader inputs,
 matrix solves, extra transforms or lookahead are needed at playback.
 Listening and native host qualification remain separate checks.
+
+## Transfer one waveform between Drums and Bass
+
+Two cleanly separated groups can still have the wrong internal balance.
+Let D and B be the Drums and Bass errors. The total error in these two
+outputs is the sum of half the squared norm of D + B and half the squared
+norm of D − B. Adding a stereo correction to Drums and subtracting it from
+Bass can only change the second term in exact arithmetic.
+
+The rhythm contrast experiment starts with the **joint adaptive filters**.
+Train those first with the adaptive remix recipe. Keep their streaming
+specialists, learned coefficients and moving averages frozen during the
+transfer experiment. The new optimizer has access only to the transfer
+head. Its last projections start at zero so the initial outputs match the
+frozen filters. Vocals stays identical. Recompute Other from the original
+dry signal after each transfer.
+
+### Evidence and controls
+
+Reuse bins 1 through 64 of the causal 1,024-point spectrum and the
+4,096-point Bass spectrum. At each short bin k use long bins 4k − 2 through
+4k + 1 as candidate fundamentals. For each one include the normalized
+power of the fundamental, second, third and fourth partials. The largest
+index is 1,028. Each worker also reads both short channel powers, two
+cross-channel terms and the frequency position. The workers project the
+relevant low Drums and Bass bands at their own resolutions.
+
+- `local` retains all 24 projected features within each new worker.
+- `joint` exchanges eight features at each frequency. This is the
+  primary arm.
+- `shuffle` uses the same feature exchange and changes only how the three
+  upper partials align with the fundamental. Swap the two four-bin halves
+  of every eight-bin block. The distribution of upper-partial features
+  stays the same.
+
+All three arms keep the earlier frozen joint filter. The local control
+isolates the value of exchanging features in the new transfer stage.
+The shuffle control tests the alignment of the harmonic evidence.
+
+The difference of the two predictions defines one bounded complex mask
+per channel. The lower activity of the two original estimates controls
+its strength on the emitted hop. Evaluate the real inverse transform
+only for the retained bins and final 256 samples. Apply the original
+synthesis window, overlap and denominator. Keep the prior overlap
+separate from the two frozen filter states.
+
+### Training and recovery
+
+Use the same physical schedule, artists, row order, warmup and recorded
+targets as the adaptive filter experiment. Each batch has two unmodified
+excerpts, an isolation or mute and a two-track transition. The second
+row is the isolation or mute. Use the same GPU for preparation, fitting,
+recovery and music evaluation. The plan's `filters` object contains
+`plan`, `endpoint` and `result` records with absolute paths and SHA-256
+digests, plus the `ema` digest of the joint filter. Bind those files, the
+filter recovery checkpoint and every historical output record in
+`input_bindings`. Keep the earlier four-panel reference under
+`frozen_result`.
+
+The CUDA feature cache contains one preceding transfer frame, the
+filtered parent estimates and the aligned input and targets. Each
+shard has its own reproducible digest. The transfer objective gives
+55% weight to the error in half the difference between the two stems
+and 45% to the individual waveform and compressed complex spectral
+errors. Add 0.30 times the mean increase in the log waveform cost over
+the filter on each stem. Reference normalizations remain fixed throughout
+training. Use a smaller time floor of 1e-7 on the isolation or mute.
+Ordinary excerpts receive 80% of the combined weight.
+
+Train each arm for 2,240 AdamW updates. Warm up over 80 steps to 0.002,
+then decay to 0.0001. Save the complete training state, including the
+optimizer, moving averages, random generators and feature digests.
+Replay steps 2 and 1,121 from independent restores and compare the
+entire resulting state. The fit entry point can continue an interrupted
+registered fit after rechecking the plan and regenerating the same
+cache. Use the final moving average for the only evaluation endpoint.
+
+```sh
+python -m stemgenrt.rhythm_contrast_training fit --plan "$PLAN" --sha256 "$PLAN_SHA" --output "$RECORDS"
+python -m stemgenrt.rhythm_contrast_training score --plan "$PLAN" --sha256 "$PLAN_SHA" --output "$RECORDS"
+```
+
+### Evaluation
+
+Use the previous four development panels, 213 artists, 106 pairs and
+5,110 inputs. Require exact input, target, released output and frozen
+filter hashes. For every candidate verify unchanged Vocals and bound
+the residual change of Drums plus Bass at FP32 precision on every sample.
+Record all seven binary moves up to complement and check the four-stem
+criteria independently of the new transfer test.
+
+For the transfer test, pool each artist's two excerpts or a pair's two
+directions before dividing error by dry energy. Weight strata equally
+except on the additional commercial panel, which weights units equally.
+Compare normalized squared error to the frozen adaptive filter. On each
+panel require at least 5% less ordinary contrast error and a positive
+lower bound from 20,000 paired resamples. Require nonnegative changes
+in ordinary Drums and Bass and in contrast error for fades and cuts.
+This test alone cannot qualify a model for release.
+
+The separate `adaptive_remix_analysis` module partitions the original
+filter change into six groups by input source and delay. It measures
+self, other foreground and residual inputs at zero or positive delays.
+It uses a separate rounding term to reconcile the contributions to the
+exact output. This analysis performs no fitting or selection.
