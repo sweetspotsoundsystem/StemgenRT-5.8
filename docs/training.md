@@ -3261,3 +3261,124 @@ emitted hop and flush with one zero hop. Reset on seek. The dense
 operation count excludes elementwise work, memory movement and
 scheduling. Native timing and listening checks remain necessary before
 considering deployment.
+
+## Train on simultaneous stem fader changes
+
+The stem errors can cancel or reinforce one another when a DJ moves
+more than one fader. This experiment trains the streaming model on
+the errors of all static fader combinations and on swapping groups
+of stems between songs. The separator receives stereo audio only.
+Changing the faders requires no additional inference pass.
+
+### Mixer model
+
+Write the fader levels in Drums, Bass, Vocals and Other order as
+`d, b, v, o`. Other is the physical mixture minus the first three
+outputs. With the same dry signal for reference passthrough, the
+error of the remix is
+
+```text
+(d - o) * error_drums + (b - o) * error_bass + (v - o) * error_vocals
+```
+
+Let `w` contain those three signed gain differences. Form the
+three by three Gram matrix G of the three stereo errors, averaging
+over samples and channels. The squared error in the remix is
+`w.T @ G @ w`. On a swap, deck B supplies the original track
+and each level controls the fraction of that stem taken from deck A.
+Use the difference between their errors. Build the Gram matrix
+after taking this difference. Treating the two errors as independent
+would omit their cross term.
+
+### Training loss
+
+In a batch, take the two ordinary excerpts from two artists. Evaluate
+each one separately and then calculate their swap. In each of these
+three comparisons let R be the Gram matrix of the unmodified release.
+Use the Cholesky factor L of the regularized reference
+
+```text
+R + (0.0003 * dry_power + 1e-12) * (I - ones(3, 3) / 4)
+```
+
+where dry power is the mean across channels and samples, summed across
+both decks for a swap. The quadratic form of the last matrix is the sum
+of the squared levels after subtracting their shared mean. It respects
+all four stem labels and prevents small errors on nearly silent material
+from dominating the loss.
+
+The largest eigenvalue of `A = inv(L) @ G @ inv(L.T)` gives the worst
+regularized error ratio over static levels. A common shift and scaling
+of all levels brings any direction into [0, 1] without changing the
+ratio. To give smooth gradients when eigenvalues coincide, use the
+fourth power mean of the three eigenvalues as a proxy for this maximum.
+Compute it as `(sum((A @ A)**2) / 3 + 1e-32)**0.25 - 1e-8` in float64.
+The matched trace control takes their arithmetic mean. In both cases
+use `log1p(4 * max(0, mean))`. The standard model and optimizer parameters
+stay float32.
+
+Weight the mean of the individual losses by 60% and the swap loss by
+40%. Use this mixer loss for 55% of the natural term and the established
+85% waveform and 15% compressed spectrum loss for the other 45%. The final
+loss gives 80% to natural music and 20% to physical control examples.
+Keep the 1e-7 time-domain floor on the isolation example.
+
+### Controls and fit
+
+All three arms use the same 2,412 additional parameters, the same
+initialization and the same activity gates. Each correction tapers near
+zero and unity. Each graph adds 689,472 dense multiply-accumulates per
+hop over the three unmodified specialists.
+
+| Arm | Mask codes | Power mean |
+| --- | --- | --- |
+| local | Own estimates | Fourth |
+| joint | Own and peer estimates | Fourth |
+| trace | Own and peer estimates | First |
+
+Use a fresh plan for `fader_masks_training`. Bind all source and data
+files, release parents, the CUDA UUID, artist-disjoint training order,
+physical interventions, development inventory and comparison inputs.
+Use the same four cache shards as the original mask competition.
+Include the preceding synthesis frame in each cached excerpt. Across
+70 training artists use 1,120 ordinary excerpts and 280 each of solos,
+mutes, fades and cuts. Pass through each shard four times. Run 2,240
+AdamW updates per arm with 80 steps of warmup to 0.004 and a cosine
+decay to 0.0002. Keep the final moving average with decay 0.98.
+
+```sh
+python -m stemgenrt.fader_masks_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.fader_masks_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+```
+
+Save all three models, Adam moments, moving averages, random states,
+history, cache hashes and the next data position atomically every 20
+steps and around the two exact update replays at steps 2 and 1,121.
+Use the identical plan and approved CUDA device for recovery. A device
+failure stops training. Preserve the last completed checkpoint.
+
+### Evaluation and deployment
+
+Apply the existing criteria to the joint arm across four development
+panels, 213 artists, 106 pairs and 5,110 physical inputs. Repeat the first
+artist and pair on each panel. Include the same recording, reference
+and released output checks as the earlier stereo mask studies.
+
+For the separate mixer diagnostic, retain the squared errors of all
+seven nontrivial binary moves up to complement. Check these sums against
+direct inner products on CUDA. Report the exact range of the percentage
+error reduction across all unequal static gain settings on each panel.
+Sum the errors for both excerpts or both transition directions before
+dividing by their combined dry energy. Give each group equal weight
+except on the additional commercial panel, where each unit counts
+equally. Include all units and use unregularized aggregate matrices.
+Report the limits for ordinary music and for a separator on a physical
+crossfade or cut. These limits describe the panel average. They do not
+provide a guarantee for any specific song.
+
+Load the final moving average using `fader_masks_export.load_fitted` and
+export the streaming graph with `export_fp32`. Keep 13 state tensors,
+a 128-sample hop and 44.1 kHz stereo input. Start from zero state, drop
+the first hop and flush with one zero hop. Reset on seek. No fader inputs,
+matrix solves, extra transforms or lookahead are needed at playback.
+Listening and native host qualification remain separate checks.
