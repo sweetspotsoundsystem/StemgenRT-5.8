@@ -3,6 +3,8 @@ import argparse
 import copy
 import hashlib
 import math
+from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
 import torch
@@ -73,26 +75,48 @@ def seal(value):
     return h.hexdigest()
 
 
-def new(p):
+@dataclass(frozen=True)
+class AdapterRecipe:
+    """The CUDA optimizer and replay rules are common to both streaming readouts."""
+    schema: str
+    arms: tuple
+    make: Callable
+    inspect: Callable
+    predict: Callable
+    steps: int
+    peak: float
+    rate: Callable
+    replays: tuple
+
+
+def _predict_train(peers,rows,adapter=None):
+    return data.predict(peers,rows,adapter,batched_grad=True)
+
+
+DEFAULT = AdapterRecipe(link.SCHEMA,ARMS,link.Exchange,link.inspect_adapter,_predict_train,
+                        TOTAL,loss.PEAK,loss.learning_rate,TEST_STEPS)
+
+
+def new(p,*,recipe=DEFAULT):
     require_cuda(p)
     # All initialization is shared. Routing affects computation only.
     models,ema,opts = {},{},{}
     initial = None
-    for k in ARMS:
-        model = link.Exchange(k).to(DEV)
+    for k in recipe.arms:
+        model = recipe.make(k).to(DEV)
         if initial is None:
             initial = copy.deepcopy(model.state_dict())
         model.load_state_dict(initial,strict=True)
         models[k] = model
         ema[k] = copy.deepcopy(model).eval().requires_grad_(False)
-        opts[k] = torch.optim.AdamW(model.parameters(),lr=loss.PEAK,betas=tuple(TRAINING["betas"]),
+        opts[k] = torch.optim.AdamW(model.parameters(),lr=recipe.peak,betas=tuple(TRAINING["betas"]),
                     weight_decay=TRAINING["weight_decay"],eps=TRAINING["epsilon"],foreach=False,capturable=True)
     if len({checkpoint.state_sha256(m.state_dict()) for m in models.values()})!=1:
         raise ArithmeticError("Matched initializations changed")
     return models,ema,opts
 
 
-def ensure_optimizer(opt,model,step):
+def ensure_optimizer(opt,model,step,*,recipe=DEFAULT):
     params = list(model.parameters())
     if (type(opt) is not torch.optim.AdamW or len(opt.param_groups)!=1
             or set(opt.state)!=(set(params) if step else set())
@@ -102,7 +126,7 @@ def ensure_optimizer(opt,model,step):
     if (not group["capturable"] or group["foreach"] is not False
             or group["betas"]!=tuple(TRAINING["betas"]) or group["eps"]!=TRAINING["epsilon"]
             or group["weight_decay"]!=TRAINING["weight_decay"]
-            or group["lr"]!=(loss.learning_rate(step) if step else loss.PEAK)):
+            or group["lr"]!=(recipe.rate(step) if step else recipe.peak)):
         raise ValueError("The CUDA optimizer settings changed")
     for param,entry in opt.state.items():
         if (param.device!=DEV or set(entry)!={"step","exp_avg","exp_avg_sq"}
@@ -115,15 +139,15 @@ def ensure_optimizer(opt,model,step):
                 raise ValueError("Invalid CUDA Adam state")
 
 
-def bundle(p,h,cache,systems,log,tests):
+def bundle(p,h,cache,systems,log,tests,*,recipe=DEFAULT):
     require_cuda(p)
     students,ema,opts = systems
     step = len(log)
-    for arm in ARMS:
-        ensure_optimizer(opts[arm],students[arm],step)
-        link.inspect_adapter(students[arm],arm)
-        link.inspect_adapter(ema[arm],arm)
-    state = dict(schema=link.SCHEMA,plan_sha256=h,parents=data.RELEASE,cache=cache,
+    for arm in recipe.arms:
+        ensure_optimizer(opts[arm],students[arm],step,recipe=recipe)
+        recipe.inspect(students[arm],arm)
+        recipe.inspect(ema[arm],arm)
+    state = dict(schema=recipe.schema,plan_sha256=h,parents=data.RELEASE,cache=cache,
                  runtime=p["training_runtime"],backend=checkpoint._backend_state(),rng=checkpoint._rng_state(),
                  step=step,history=log,replays=tests,student={k:m.state_dict() for k,m in students.items()},
                  ema={k:m.state_dict() for k,m in ema.items()},adam={k:o.state_dict() for k,o in opts.items()})
@@ -131,42 +155,42 @@ def bundle(p,h,cache,systems,log,tests):
     return dict(contents=state,sha256=seal(state))
 
 
-def checked(file,digest,h):
+def checked(file,digest,h,*,recipe=DEFAULT):
     if not file.is_file() or file.is_symlink() or sha(file)!=digest:
         raise ValueError("Expected a matching checkpoint file")
     saved = torch.load(file,weights_only=True,map_location="cpu")
     state = saved["contents"]
     if (set(saved)!={"contents","sha256"} or seal(state)!=saved["sha256"]
-            or state["schema"]!=link.SCHEMA or state["plan_sha256"]!=h or state["parents"]!=data.RELEASE
-            or type(state["step"]) is not int or not 0<=state["step"]<=TOTAL
-            or len(state["history"])!=state["step"] or any(tuple(state[k])!=ARMS for k in ("ema","student","adam"))):
+            or state["schema"]!=recipe.schema or state["plan_sha256"]!=h or state["parents"]!=data.RELEASE
+            or type(state["step"]) is not int or not 0<=state["step"]<=recipe.steps
+            or len(state["history"])!=state["step"] or any(tuple(state[k])!=recipe.arms for k in ("ema","student","adam"))):
         raise ValueError("The snapshot is incomplete or belongs to a different study")
     return state
 
 
-def restore(p,file,digest,h,cache):
+def restore(p,file,digest,h,cache,*,recipe=DEFAULT):
     require_cuda(p)
-    state = checked(file,digest,h)
+    state = checked(file,digest,h,recipe=recipe)
     if (state["cache"]!=cache or state["runtime"]!=p["training_runtime"]
             or state["backend"]!=checkpoint._backend_state()
             or [x["batch"] for x in state["history"]]!=p["order"][:state["step"]]
-            or [x["step"] for x in state["replays"]]!=[i for i in TEST_STEPS if i<=state["step"]]):
+            or [x["step"] for x in state["replays"]]!=[i for i in recipe.replays if i<=state["step"]]):
         raise ValueError("Recovery inputs, environment or cursor changed")
-    systems = new(p)
+    systems = new(p,recipe=recipe)
     students,ema,optimizers = systems
-    for k in ARMS:
+    for k in recipe.arms:
         students[k].load_state_dict(state["student"][k],strict=True)
         ema[k].load_state_dict(state["ema"][k],strict=True)
         optimizers[k].load_state_dict(state["adam"][k])
-        ensure_optimizer(optimizers[k],students[k],state["step"])
+        ensure_optimizer(optimizers[k],students[k],state["step"],recipe=recipe)
     checkpoint._restore_rng(state["rng"],state["backend"])
-    rebuilt = bundle(p,h,cache,systems,state["history"],state["replays"])
+    rebuilt = bundle(p,h,cache,systems,state["history"],state["replays"],recipe=recipe)
     if rebuilt["sha256"]!=seal(state):
         raise ArithmeticError("Restored state differs from the saved transition")
     return systems,state["history"],state["replays"]
 
 
-def update(p,peers,cache,systems,step):
+def update(p,peers,cache,systems,step,*,recipe=DEFAULT):
     require_cuda(p)
     indices = p["order"][step-1]
     if len(indices)!=2 or len({p["schedule"][i]["artist"] for i in indices})!=2:
@@ -175,19 +199,19 @@ def update(p,peers,cache,systems,step):
     if any(x.device!=DEV or x.requires_grad or x.is_inference() for x in rows):
         raise RuntimeError("Every training tensor must be on the authorized GPU")
     with torch.no_grad():
-        parent = data.predict(peers,rows,batched_grad=True)
+        parent = recipe.predict(peers,rows)
         prepared = loss.targets(parent,rows[-1],rows[-2])
     students,ema,opts = systems
-    learning_rate = loss.learning_rate(step)
+    learning_rate = recipe.rate(step)
     summary = {}
-    for arm in ARMS:
+    for arm in recipe.arms:
         require_cuda(p)
         model,opt = students[arm],opts[arm]
         if any(param.device!=DEV for param in model.parameters()):
             raise RuntimeError("Optimizer storage left CUDA")
         opt.param_groups[0]["lr"] = learning_rate
         opt.zero_grad(set_to_none=True)
-        y = data.predict(peers,rows,model,batched_grad=True)
+        y = recipe.predict(peers,rows,model)
         if step==1 and not torch.equal(y,parent):
             raise ArithmeticError("Zero residual changed the released training baseline")
         value,natural,guard = loss.objective(y,prepared)
@@ -263,18 +287,18 @@ def fit(p,h,out,peers):
     print("Saved final CUDA adapters",sha(out/"endpoint.json"),flush=True)
 
 
-def load_adapters(out,h,device):
+def load_adapters(out,h,device,*,recipe=DEFAULT):
     endpoint = read(out/"endpoint.json")
-    state = checked(out/"recovery.pt",endpoint["recovery_sha256"],h)
-    if (state["step"]!=TOTAL or endpoint["plan_sha256"]!=h or endpoint["logical_state"]!=seal(state)
+    state = checked(out/"recovery.pt",endpoint["recovery_sha256"],h,recipe=recipe)
+    if (state["step"]!=recipe.steps or endpoint["plan_sha256"]!=h or endpoint["logical_state"]!=seal(state)
             or endpoint["parents"]!=data.RELEASE or endpoint["feature_sha256"]!=state["cache"]
-            or endpoint["replays"]!=state["replays"] or [v["step"] for v in state["replays"]]!=list(TEST_STEPS)):
+            or endpoint["replays"]!=state["replays"] or [v["step"] for v in state["replays"]]!=list(recipe.replays)):
         raise ValueError("Only the final EMA is eligible")
     result = {}
-    for name in ARMS:
-        a = link.Exchange(name)
+    for name in recipe.arms:
+        a = recipe.make(name)
         a.load_state_dict(state["ema"][name],strict=True)
-        link.inspect_adapter(a,name)
+        recipe.inspect(a,name)
         if checkpoint.state_sha256(a.state_dict())!=endpoint["ema"][name]:
             raise ValueError("Saved adapter state differs")
         result[name] = a.eval().requires_grad_(False).to(device)

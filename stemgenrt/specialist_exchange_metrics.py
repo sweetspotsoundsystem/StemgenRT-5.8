@@ -67,34 +67,46 @@ def gain(reference,other,floor):
     return 10.*np.log10((reference+floor)/(other+floor))
 
 
-def artists(records,view,part):
+def artists(records,view,part,methods=METHODS):
     if view not in VIEWS or part not in PORTIONS:
         raise ValueError("Unregistered condition")
     measurements = [[clip[view][part] for clip in item["cuts"]] for item in records]
     if any(len(row)!=2 for row in measurements):
         raise ValueError("Each artist needs both excerpts")
-    sources = np.array([[v["target"] for v in row] for row in measurements],np.float64).sum(1)
-    mix = np.array([[v["mix"] for v in row] for row in measurements],np.float64).sum(1)
-    errors = np.array([[[v["error"][k] for k in METHODS] for v in row] for row in measurements],np.float64).sum(1)
-    if (sources.shape!=(len(records),4) or errors.shape!=(len(records),4,4)
+    return sum_cuts(measurements,methods)
+
+
+def sum_cuts(measurements,methods):
+    """Validate the measured powers before pooling, so one bad cut cannot hide behind another."""
+    n = len(measurements)
+    sources = np.asarray([[v["target"] for v in row] for row in measurements],np.float64)
+    mix = np.asarray([[v["mix"] for v in row] for row in measurements],np.float64)
+    errors = np.asarray([[[v["error"][k] for k in methods] for v in row] for row in measurements],np.float64)
+    if (sources.shape!=(n,2,4) or errors.shape!=(n,2,4,4) or mix.shape!=(n,2)
             or any(not np.isfinite(x).all() or np.any(x<0.) for x in (mix,sources,errors))):
         raise ValueError("Missing or invalid measured values")
-    return sources,mix,errors
+    sums = tuple(a.sum(1) for a in (sources,mix,errors))
+    if any(not np.isfinite(x).all() for x in sums):
+        raise ValueError("Unrepresentable power sum")
+    return sums
 
 
-def group(records,panel,arm):
-    if arm not in link.ARMS or len(records)!=N[panel]:
+def group(records,panel,arm,*,family=link):
+    methods = ("release",*family.ARMS)
+    if len(methods)!=4 or methods[1]!="local" or len(set(methods))!=4:
+        raise ValueError("Expected the release, local control and two experimental arms")
+    if arm not in family.ARMS or len(records)!=N[panel]:
         raise ValueError("Unexpected model or artist set")
     label = np.asarray([r["root"] for r in records])
     sub = [label==key for key in STRATA[panel]]
     if (tuple(int(mask.sum()) for mask in sub)!=COUNTS[panel]
             or len({x["artist"] for x in records})!=len(records)):
         raise ValueError("Panel membership changed")
-    src,mix,errors = artists(records,"natural","whole")
+    src,mix,errors = artists(records,"natural","whole",methods)
     floor = np.maximum(RULE["absolute_floor"],mix*RULE["relative_floor"])
     active = src>np.maximum(1.e-12,mix[:,None]*RULE["minimum_active_power_ratio"])
     eligible = active.all(1)
-    idx = METHODS.index(arm)
+    idx = methods.index(arm)
     subsets = [m&eligible for m in sub]
     if any(not m.any() for m in subsets):
         raise ValueError("No eligible tracks in one stratum")
@@ -103,12 +115,12 @@ def group(records,panel,arm):
         return dict(zip(columns,paired([a[m] for m in subsets],w),strict=True))
     comparisons = {}
     for method in ("release","local"):
-        delta = gain(errors[:,METHODS.index(method)],errors[:,idx],floor[:,None])
+        delta = gain(errors[:,methods.index(method)],errors[:,idx],floor[:,None])
         comparisons[method] = assess(np.column_stack((delta.mean(1),delta)),("four",*ROLES))
     cue = {}
     for label in ("natural","cold","jump"):
         for part in PORTIONS:
-            y,energy,err = artists(records,label,part)
+            y,energy,err = artists(records,label,part,methods)
             if part=="whole" and (not np.array_equal(y,src) or not np.array_equal(energy,mix)):
                 raise ValueError("Different material after cueing")
             f = np.maximum(RULE["absolute_floor"],energy*RULE["relative_floor"])
@@ -116,7 +128,7 @@ def group(records,panel,arm):
             cue[label+"_"+part] = assess(raw.mean(1,keepdims=True),("four",))["four"]
     controlled = {}
     for kind in KINDS[1:]:
-        target,power,err = artists(records,kind,"whole")
+        target,power,err = artists(records,kind,"whole",methods)
         which = ROLES.index(kind.split("_")[0])
         if kind.endswith("solo"):
             if np.any(np.delete(target,which,axis=1)):
@@ -136,7 +148,7 @@ def group(records,panel,arm):
         delta = gain(pooled[0],pooled[1],f[:,None]).mean(0)
         controlled[kind] = dict(named=float(delta[0]),remaining=float(delta[1]))
     main,match = (comparisons[k]["four"] for k in ("release","local"))
-    architecture = link.specification(arm)
+    architecture = family.specification(arm)
     tests = dict(compute=architecture["added_dense_macs_per_hop"]<=13252672*RULE["maximum_dense_fraction"]
                  and architecture["lookahead_added_samples"]<=RULE["max_extra_analysis_samples"],
                  coverage=main["n"]>=RULE["minimum_artists"] and min(main["strata"])>=RULE["minimum_artist_group"],

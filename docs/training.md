@@ -2555,3 +2555,90 @@ latency target. The current-hop graph requires cooperation before decoding,
 so independent host partitioning and timing have to be verified separately.
 The previous-hop graph permits delayed messaging but still requires explicit
 host support. No default model, downloader or production graph is changed.
+
+## Resolve competing source masks at the same stereo frequency
+
+Use the three independent EMA checkpoints at 44.1 kHz. Each specialist
+already predicts a complex stereo mask for every one of 513 bins. Before
+the original synthesis, project the four mask components and four level
+and stereo cues from the shared mixture to 16 features. Add a learned
+bias for each of the original 20 short-analysis bands. Every feature
+used by the readout belongs to the current bin and frame.
+
+- `local` uses the 16 local features in each specialist.
+- `joint` keeps eight features and receives four from each peer.
+- `open` uses the same messages and removes the gate described below.
+  Its comparison with `local` changes both communication and gating.
+
+Each receiver predicts a stereo complex correction with component
+magnitudes bounded by 0.25. The local and joint models scale each
+channel by twice the distance to the nearer of a zero and a unity
+mask, capped at one. Exact zeros and ones stay fixed in those masks.
+This is a property of each complex mask. It gives no guarantee about
+waveform leakage, particularly across overlapping frames or in the
+separate Drums waveform branch. The final projection starts at zero.
+
+All three versions add 2,412 parameters and 689,472 dense multiply-adds
+per hop. This count excludes pointwise operations and scheduling.
+The default release and original recurrent states stay unchanged.
+
+### Fitting and recovery
+
+Use a checksum-bound plan that includes the earlier band experiment's
+training inventory, excluded passages, source hashes, parent checkpoints,
+physical material and runtime. The specific data and weights are private.
+Use the reserved CUDA device for both stages and the same output directory.
+The plan digest covers all data addresses and their complete order.
+
+```sh
+python -m stemgenrt.mask_competition_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.mask_competition_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+```
+
+Use 16 disjoint new excerpts per artist, excluding all 280 prior
+training intervals with their warm-up. The 1,120 new excerpts cover
+175 recordings and 70 artists. Each update has two ordinary mixtures,
+one isolation or mute, and one two-artist transition. Each of the three
+artists in that update is distinct. Apply equal-power gains to the stored
+masters and their corresponding targets, or switch 63 samples into the
+scored region. Keep all 88,064 preceding samples and score 65,536 samples.
+The original objective gives 80% to ordinary mixtures and 10% each to
+the source control and transition, with the same 15% spectral term.
+
+Cache one of the four shards at a time on CUDA. Use four passes per shard,
+2,240 AdamW updates per model, an 80-step ramp to 0.004 and cosine decay
+to 0.0002. Score only the final exponential averages. Checkpoints include
+student and average weights, optimizer moments, random state, cursor,
+batch history and a digest of every shard used so far. An authorized
+resume verifies the stored receipts and regenerates the current shard.
+Verify the next update at step 2 and again at step 1,121, just after the
+change from the second to the third shard.
+
+### Evaluation and deployment
+
+Apply the same original-music, isolation, mute, reset and jump tests as
+in the band experiment. Additionally pair the 104 development artists
+within strata, giving 20 studio and 32 commercial pairs. Test both
+directions on distinct passages. Use an equal-power fade over the full
+scored excerpt and an abrupt cut 63 samples into the first block, with
+uninterrupted state. Inputs come from separate master recordings.
+These transitions are synthetic and have no beat alignment or limiter.
+
+Pool both directions before computing the four-stem gain. Resample whole
+artist pairs within their groups. In addition to the original +0.20 dB
+release and +0.05 dB local thresholds and regression checks, require
++0.10 dB during fades and no mean loss after cuts on each panel. Limit
+loss over the first 4,096 samples to 0.02 dB in both conditions. Require
+at least ten eligible pairs per panel and two per stratum. Report the
+open arm as a separate diagnostic. No development score approves a release.
+
+```sh
+python -m stemgenrt.mask_competition_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+The FP32 export uses the same 13 states, 128-sample graph delay and one
+flush hop. Continue all states across adjacent blocks and reset them
+for a fresh seek. This design needs all three masks before synthesis.
+Time the complete graph on the target host, including the cost of
+synchronizing the three specialists, before considering a plugin change.
