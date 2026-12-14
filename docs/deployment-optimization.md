@@ -80,3 +80,45 @@ AU/VST3 behavior need their own qualification after quality and worker checks.
 References: [ONNX GRU](https://onnx.ai/onnx/operators/onnx__GRU.html),
 [ONNX Runtime profiling](https://onnxruntime.ai/docs/performance/tune-performance/profiling-tools.html),
 [ONNX Runtime quantization](https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html).
+
+## Parallel synthesis for joint mask models
+
+Two experimental joint exports support this layout. The first exchanges
+stereo mask estimates at each frequency. The second includes the current
+recurrent band description in those messages. Both use the same 13-state
+interface. Use a trusted, verified FP32 export of the `joint` arm and the
+digest from its export record. Choose a new output directory.
+
+```sh
+python -m stemgenrt.partition_mask_workers "$NEW_GRAPH" "$NEW_DIRECTORY" --sha256 "$GRAPH_DIGEST"
+```
+
+The partitioner traces the dependencies of the original operators. It
+checks the three recurrent state groups and the final order of residual
+summation. It retains the original nodes and parameters and adds no
+trainable weights. The accompanying training methods and recovery logic
+remain those of the [parent architecture](training.md).
+
+| Stage | Sessions | Responsibility |
+| --- | --- | --- |
+| 1 | 0, 1, 2 | Process Drums, Bass and Vocals in parallel. Each worker prepares private estimates and outgoing messages. |
+| 2 | 3, 4, 5 | After all messages for the hop are available, each worker corrects and synthesizes its own stem. |
+| 3 | 6 | After synthesis, the Bass worker constructs Other and assembles all four outputs. |
+
+Use the manifest's exact input and output names. Give each session one
+runtime thread and keep the same three workers alive throughout playback.
+A hop begins with an immutable snapshot of the input and old states.
+Read intermediate values only after their producing stage finishes.
+Commit all next states and the four waveforms together after stage 3.
+Never mix results from different hop indices, decks or playback epochs.
+Use separate storage for each deck. Invalidate in-flight work on a seek,
+clear all state, and discard the first output hop after restarting.
+Flush one zero hop at the end and crop to the original length.
+
+The partitioner compares all waveform and state bytes after 16 deterministic
+synthetic calls on the CPU, including a restore and a reset. It writes no
+graphs when that check fails. Session parallelism still requires independent
+timing and concurrency tests. Keep waits off the audio callback. Count
+missed simultaneous deck deadlines, include wake-up delays, and validate
+the actual mixer, driver and target hardware under sustained load before
+considering a release.
