@@ -223,3 +223,29 @@ reduction order can affect an energy check near its threshold. Norm
 preservation applies to complete stereo hops in ideal arithmetic.
 It does not imply stable energy for gain changes inside a hop or
 establish listening quality. Test playback deadlines separately.
+
+## Streaming transfers at two time scales
+
+The multiscale remix retains the fifteen state tensors of the adaptive
+filter model. The two additional states beyond the release contain the
+previous original output [1,4,2,128] and filter coefficients
+[1,1,2,3,36]. Together they occupy 1,240 FP32 values per deck. Keep
+the states separate for each deck. Clear the full state when jumping
+or restore it from history that matches the exact model and input.
+
+The extra transform reads the current and previous emitted signals.
+It needs no additional lookahead or future samples. The graph alignment
+remains 128 samples, with one flush hop and 256 samples of total
+algorithmic delay at 44.1 kHz. Recompute Other using the corresponding
+delayed dry signal. A boundary taper sets the additional transfer to
+zero at the two endpoints of the current hop. The nine-tap branch can
+still alter those samples.
+
+The two-scale branch adds 6,588 learned parameters. Its dense cost per
+hop includes 180,224 long and 129,024 short transform multiply-accumulates,
+4,608 context projections and 352 × 412 operations for the stereo
+products, feature projections, readouts and transfers. Including the
+adaptive filter gives 154,628 additional parameters and 740,224
+multiply-accumulates per hop above the release. This estimate omits
+pointwise math, memory traffic and scheduling. Measure streaming output,
+state restoration and callback deadlines on the target system.

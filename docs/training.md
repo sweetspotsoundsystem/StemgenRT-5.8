@@ -3718,3 +3718,85 @@ step with the release and the local half step on each of four panels.
 Compare the rigid control separately. These panels contain familiar
 recordings. They cannot establish quality on unseen artists or qualify
 a playback device.
+
+## Compare the original estimates at two time scales
+
+A single set of adaptive filter taps can affect a drum attack and a
+sustained instrument in the same hop. The multiscale remix adds a
+transfer between the four original stereo estimates. The weights vary
+with frequency and with time inside the hop. The released Drums, Bass
+and Vocals networks run once and keep their original states.
+
+### Analyze the emitted samples
+
+Reuse the previous unmodified hop from the adaptive remix. Compute two
+sets of coefficients separately for each source and each ear. Use the
+orthonormal DCT-II with the DC row scaled by 1/√N and all other rows
+scaled by √(2/N).
+
+- Concatenate the previous and current 128 samples. Keep the first
+  64 coefficients of the 256-point transform. After applying the
+  transfer, reconstruct the last 128 samples of the partial inverse.
+- Extend both ends of the current hop with sixteen zeros. Take nine
+  windows of length 32 with a stride of 16. Multiply each window by
+  sin(π(j + 1/2)/32) and keep all 32 coefficients. After transfer,
+  invert, multiply by the same sine window, add the overlapping halves
+  and remove the padding. With no coefficient change this short
+  analysis and synthesis reproduces the complete hop.
+
+These transforms supply 352 positions. The two corrections are additive.
+The long analysis alone cannot recover the original full-band waveform.
+
+### Predict the transfers
+
+At a position let Z be the 4 × 2 matrix of real coefficients for
+Drums, Bass, Vocals and Other across the two ears. Form G = ZZᵀ and
+let e be its trace. Let r be the mean squared dry signal of the
+current stereo hop plus 1e−12. Use the ten distinct entries of
+G/(e + 0.01r) and log(1 + e/r). Compute the upper triangle directly
+and share the short frequency identifiers across windows.
+
+Project the eleven features to width 16. Add a learned vector for
+the frequency and a linear projection of the recipient's 96 hidden
+features from the adaptive remix. Apply SiLU and a linear readout
+to four values per recipient. Use 0.20 tanh on each value. Left
+multiply Z by this 3 × 4 matrix, with the same weights for both ears.
+
+Sum the two synthesized corrections, apply the current adaptive
+source gate and taper the first and last eight samples with a half
+cosine. Add the result to the nine-tap branch. Recompute Other as
+the aligned dry signal minus the three updated estimates in FP32.
+Both branches begin with zero change.
+
+- `joint` reads messages from both other specialists.
+- `local` reads private neural features with the same audio inputs.
+- `pooled` uses peer messages. It replaces each eleven-value vector
+  with its mean across all positions in the same transform. Keep the
+  frequency identifiers and coefficient waveforms intact.
+
+### Fit, recover and evaluate
+
+Use the adaptive remix seed, source order, optimizer schedule, loss
+and lower isolation floor. Freeze the three specialists. Cache the
+preceding original hop and band features so that the first scored
+sample uses the correct waveform history and previous filter. Each of
+four shards includes 280 ordinary excerpts, 140 interventions and
+140 transitions. Take four passes per shard with four items per
+batch. This gives 2,240 CUDA updates per model. Check regenerated
+feature digests and repeat updates 2 and 1,121 from saved states
+exactly. Select the final exponential moving averages.
+
+```sh
+python -m stemgenrt.multiscale_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.multiscale_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.multiscale_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use a registered plan and the bound GPU for training and scoring.
+Compare all 5,110 physical inputs with the original release. Confirm
+104 repeated measurements. Use the same 213 artists and 106 pairs.
+Compare the joint model with the release and local control on all four
+panels. The separate joint versus pooled comparison measures the value
+of local waveform evidence. These repeated development panels cannot
+qualify a release or establish performance on new artists.
