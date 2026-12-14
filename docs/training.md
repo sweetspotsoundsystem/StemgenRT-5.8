@@ -2731,3 +2731,90 @@ seek and flush once at the end. The additional stereo overlap contains
 dense multiply-adds per hop, two inverse transforms and the sample-domain
 checks. Measure the complete graph on the target host before considering
 its use in a DJ application. The released models and defaults stay unchanged.
+
+## Adaptive stereo remix filters
+
+Use each released network once and keep all three recurrent paths frozen.
+After synthesis, use the most recent band features and the original
+four waveforms to predict short filters for Drums, Bass and Vocals. Each
+destination can take a filtered contribution from any original output,
+including the residual Other. Recompute Other from the delayed physical
+mix and the three resulting estimates. Feedback of corrected samples is
+excluded.
+
+### Inputs and controls
+
+Project each band to 16 features. Map the flattened bands of each specialist
+to 48 private values and two messages of 24 values each. All arms use the
+same original mid and side signals, filter taps, layer sizes and physical
+features. Each of the four original waveforms supplies its level, distance
+to the mix, correlation with the mix, side fraction, difference energy
+and peak level. These quantities use the currently emitted stereo hop.
+
+- `local` reads its own two messages.
+- `joint` gets one message from each of the other two specialists.
+- `open` uses the same peer messages as `joint` and disables the gate.
+
+The first two arms reduce the predicted coefficients when the destination
+or residual has very low energy, or any one source already closely matches
+the original signal. Measure each power relative to the mix. Subtract
+0.00001, clamp below at zero and divide by that value plus 0.005, then
+square the ratio. Multiply the destination, residual and closest-to-mix
+factors. Silence disables the correction. The previous coefficients fade
+out over the current hop, so the gate does not guarantee a waveform bound.
+Keep the same isolation and mute checks as in the preceding study.
+
+For each stereo mode, apply separate coefficients at delays of 0, 1, 2,
+4, 8, 16, 32, 64 and 128 samples. Cap them at 0.35 for zero delay with
+progressively smaller limits for longer delays. Interpolate the responses
+of the previous and current filters with a half cosine during the 128
+emitted samples. Store 1,024 original samples and 216 coefficients in two
+additional states. The initial filter outputs are zero.
+
+### Training and evaluation
+
+Use the exact 1,120 ordinary excerpts, source interventions, two-recording
+transitions and ordering of the stereo mask competition. Keep all prior
+artist exclusions. In each of four shards, stream the original models on
+the registered GPU and keep the preceding hop as well as all scored hops.
+Restore both the prior original waveforms and the features needed to
+recompute the earlier filter coefficients. Do not train on CPU.
+
+The three arms share their initialization, AdamW settings, batches and
+objective. Use 2,240 updates per arm, warm up to 0.0015 over 80 steps and
+decay to 0.0001. Reduce the time-domain normalization floor from 0.001 to
+0.0000001 of physical mixture power for the isolated or muted item only.
+This gives more weight to controls that already had very small error.
+Keep the spectral term and the ordinary and transition floors unchanged.
+Keep the final EMA. Verify restored optimizer steps 2 and 1,121, including
+the transition to the third shard. An authorized restart uses the registered
+plan, recovery state, shard digests and complete history.
+
+```sh
+python -m stemgenrt.adaptive_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.adaptive_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+```
+
+The private plan binds physical recordings, model weights, source files,
+addresses and the reference results of the protected Drums study. Score all
+213 artists and 106 pairs on the registered GPU. Check all 5,110 release
+waveform hashes against the prior study. Compare joint filters with both
+the release and local control using the same paired uncertainty, performance
+and safety rules. Keep the ungated diagnostic separate. The split at 6 dB
+of reference Drums power above Other describes a subset only. It has no
+role in the deployed calculation or the decision rule.
+
+### Export
+
+```sh
+python -m stemgenrt.adaptive_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Save all 15 state tensors together between calls and clear them on a seek.
+The 128-sample graph alignment and one flush hop are unchanged. The
+additional 148,040 learned parameters require 281,344 dense multiply-adds
+per hop, including the two time-varying filter applications. This count
+excludes pointwise calculations, reductions and scheduling. Verify complete
+playback latency and listen on the intended host before considering a change
+to the default system.

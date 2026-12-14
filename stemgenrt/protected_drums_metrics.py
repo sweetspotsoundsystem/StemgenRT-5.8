@@ -73,15 +73,15 @@ def summary(values,selection):
             for m,a,b,t in zip(center,lo,hi,x.T,strict=True)]
 
 
-def pooled(rows,name,portion):
+def pooled(rows,name,portion,methods=METHODS):
     if not rows or any(len(r["cuts"])!=2 for r in rows):
         raise ValueError("Expected two measured passages per unit")
     cells = [[c[name][portion] for c in r["cuts"]] for r in rows]
     ref = np.asarray([[v["target"] for v in pair] for pair in cells],np.float64)
     dry = np.asarray([[v["mix"] for v in pair] for pair in cells],np.float64)
-    errors = np.asarray([[[v["error"][k] for k in METHODS] for v in pair] for pair in cells],np.float64)
+    errors = np.asarray([[[v["error"][k] for k in methods] for v in pair] for pair in cells],np.float64)
     n = len(rows)
-    if (ref.shape!=(n,2,4) or dry.shape!=(n,2) or errors.shape!=(n,2,len(METHODS),4)
+    if (ref.shape!=(n,2,4) or dry.shape!=(n,2) or errors.shape!=(n,2,len(methods),4)
             or any((x<0).any() or not np.isfinite(x).all() for x in (ref,dry,errors))):
         raise ValueError("Invalid measured energies")
     sums = ref.sum(1),dry.sum(1),errors.sum(1)
@@ -99,11 +99,11 @@ def present(target,dry):
     return (target>np.maximum(1.e-12,1.e-5*dry[:,None])).all(1)
 
 
-def controlled(panel,rows):
-    results = {k:{} for k in METHODS}
+def controlled(panel,rows,methods=METHODS):
+    results = {k:{} for k in methods}
     blocks,_ = weights(panel,rows,np.ones(len(rows),bool))
     for name in base.KINDS[1:]:
-        y,x,errors = pooled(rows,name,"whole")
+        y,x,errors = pooled(rows,name,"whole",methods)
         j = ROLES.index(name.split("_")[0])
         if (name.endswith("solo") and np.delete(y,j,axis=1).any()) or (name.endswith("absent") and y[:,j].any()):
             raise ValueError("Improper source intervention")
@@ -114,25 +114,29 @@ def controlled(panel,rows):
             floor = np.maximum(1.e-12,1.e-8*x[block].sum())
             delta.append(base.gain(sums[0],sums,floor))
         changes = np.mean(np.stack(delta),axis=0)
-        for k,(named,rest) in zip(METHODS,changes,strict=True):
+        for k,(named,rest) in zip(methods,changes,strict=True):
             results[k][name] = dict(named=float(named),remaining=float(rest))
     return results
 
 
-def passage(panel,rows,views,selection=None):
-    result = {arm:{} for arm in METHODS}
+def passage(panel,rows,views,selection=None,methods=METHODS):
+    result = {arm:{} for arm in methods}
     for v in views:
-        ref,x,err = pooled(rows,v,"whole")
+        ref,x,err = pooled(rows,v,"whole",methods)
         use = selection if selection is not None else weights(panel,rows,present(ref,x))
         for side in ("whole","first"):
-            _,mix,error = (ref,x,err) if side=="whole" else pooled(rows,v,"first")
+            _,mix,error = (ref,x,err) if side=="whole" else pooled(rows,v,"first",methods)
             scores = summary(output_changes(mix,error).mean(2),use)
-            for arm,stat in zip(METHODS,scores,strict=True):
+            for arm,stat in zip(methods,scores,strict=True):
                 result[arm][v+"_"+side] = stat
     return result
 
 
-def panel_score(panel,rows,pairs):
+def panel_comparisons(panel,rows,pairs,methods,matched):
+    """Pool and compare any registered set of streaming outputs on these panels."""
+    if (methods[0]!="release" or len(set(methods))!=len(methods) or matched not in methods[1:]):
+        raise ValueError("Unmatched arms")
+    position = methods.index(matched)
     if (len(rows)!=data.SIZES[panel] or len(pairs)!=len(rows)//2
             or any(sum(r["root"]==key for r in rows)!=n for key,n in data.ROOTS[panel].items())):
         raise ValueError("Unexpected panel size")
@@ -140,9 +144,9 @@ def panel_score(panel,rows,pairs):
             or any(len(r["artists"])!=2 or any(i<0 or i>=len(rows) or rows[i]["root"]!=r["root"]
                    for i in r["artists"]) for r in pairs)):
         raise ValueError("Invalid artist pairing")
-    ref,x,err = pooled(rows,"natural","whole")
+    ref,x,err = pooled(rows,"natural","whole",methods)
     for cue in ("cold","jump"):
-        observed,mix,_ = pooled(rows,cue,"whole")
+        observed,mix,_ = pooled(rows,cue,"whole",methods)
         if not np.array_equal(ref,observed) or not np.array_equal(x,mix):
             raise ValueError("Material changed when cueing")
     chosen = weights(panel,rows,present(ref,x))
@@ -150,19 +154,21 @@ def panel_score(panel,rows,pairs):
     prefix = gain.mean(2)
     stems = summary(gain.reshape(len(gain),-1),chosen)
     overall = summary(prefix,chosen)
-    control = summary(prefix-prefix[:,INDEX["local_safe"]:INDEX["local_safe"]+1],chosen)
-    split = summary(marginal(gain[:,:8,3]),chosen)
-    cues = passage(panel,rows,("natural","cold","jump"),chosen)
-    transitions = passage(panel,pairs,data.masks.MODES)
-    sources = controlled(panel,rows)
+    control = summary(prefix-prefix[:,position:position+1],chosen)
+    cues = passage(panel,rows,("natural","cold","jump"),chosen,methods)
+    transitions = passage(panel,pairs,data.masks.MODES,methods=methods)
+    sources = controlled(panel,rows,methods)
     scores = {}
-    for i,arm in enumerate(METHODS):
+    for i,arm in enumerate(methods):
         by_source = dict(zip(ROLES,stems[4*i:4*i+4],strict=True))
-        scores[arm] = dict(four=overall[i],relative_to_safe_local=control[i],stems=by_source,
+        scores[arm] = dict(four=overall[i],relative_to_local=control[i],stems=by_source,
                            cues=cues[arm],transitions=transitions[arm],controls=sources[arm])
-    trial = scores[PRIMARY]
-    t,u = trial["four"],trial["relative_to_safe_local"]
-    spec = branch.specification()
+    return scores,gain,chosen
+
+
+def decision(trial,spec):
+    """Apply the same prespecified tests to a candidate against its own matched control."""
+    t,u = trial["four"],trial["relative_to_local"]
     deck = trial["transitions"]
     gates = dict(gain=t["mean"]>=.2 and t["low"]>0.,communication=u["mean"]>=.05 and u["low"]>0.,
         consistency=t["wins"]*3>=t["n"]*2,coverage=t["n"]>=20 and min(t["strata"])>=4,
@@ -173,19 +179,28 @@ def panel_score(panel,rows,pairs):
         fades=deck["fade_whole"]["mean"]>=.10,cuts=deck["cut_whole"]["mean"]>=0.,
         starts=min(deck[k+"_first"]["mean"] for k in data.masks.MODES)>=-.02,
         compute=spec["added_dense_macs_per_hop"]<=13252672*.06 and spec["lookahead_added_samples"]==0)
+    return gates
+
+
+def panel_score(panel,rows,pairs):
+    scores,gain,chosen = panel_comparisons(panel,rows,pairs,METHODS,"local_safe")
+    gates = decision(scores[PRIMARY],branch.specification())
+    split = summary(marginal(gain[:,:8,3]),chosen)
+    for arm in scores.values():
+        arm["relative_to_safe_local"] = arm.pop("relative_to_local")
     return dict(scores=scores,marginal_other=dict(zip(ROLES[:3],split,strict=True)),gates=gates,
                 passes=all(gates.values()))
 
 
-def instrumental(rows):
+def instrumental(rows,methods=METHODS):
     """Retain the eight instrumental recordings even when the Vocal reference is silent."""
     examples = [c["natural"] for r in rows if r["root"]=="instrumental" for c in r["cuts"]]
     if len(examples)!=16:
         raise ValueError("Incomplete instrumental controls")
     mix = sum(v["whole"]["mix"] for v in examples)
     reference = sum(v["whole"]["target"][2] for v in examples)
-    power = {arm:sum(v["vocal_energy"][arm] for v in examples) for arm in METHODS}
-    error = {arm:sum(v["whole"]["error"][arm][2] for v in examples) for arm in METHODS}
+    power = {arm:sum(v["vocal_energy"][arm] for v in examples) for arm in methods}
+    error = {arm:sum(v["whole"]["error"][arm][2] for v in examples) for arm in methods}
     if (not mix>0. or any(not np.isfinite(x) or x<0. for x in (mix,reference,*power.values(),*error.values()))):
         raise ValueError("Invalid instrumental energies")
     eps = max(1.e-12,mix*1.e-8)
