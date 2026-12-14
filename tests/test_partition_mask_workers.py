@@ -4,7 +4,7 @@ import json
 import pytest
 import torch
 
-from stemgenrt import contextual_masks, contextual_masks_export
+from stemgenrt import contextual_masks, contextual_masks_export, coherent_masks, coherent_masks_export
 from stemgenrt import mask_competition, mask_competition_export
 from stemgenrt import partition_mask_workers as p
 from stemgenrt.banded import BandSeparator
@@ -18,7 +18,11 @@ def source(folder,context,arm="joint"):
         peers["vocals"] = BandSeparator().eval()
         for net in peers.values():
             net.requires_grad_(False)
-        if context:
+        if context=="phase":
+            head = coherent_masks.CoherentMasks
+            model = coherent_masks.StreamingCoherent
+            export = coherent_masks_export
+        elif context:
             head = contextual_masks.ContextMasks
             model = contextual_masks.StreamingContext
             export = contextual_masks_export
@@ -34,7 +38,7 @@ def source(folder,context,arm="joint"):
     return file,info["onnx_sha256"]
 
 
-@pytest.mark.parametrize("context",[False,True])
+@pytest.mark.parametrize("context",[False,True,"phase"])
 def test_joint_workers(context,tmp_path):
     onnx = pytest.importorskip("onnx")
     pytest.importorskip("onnxruntime")

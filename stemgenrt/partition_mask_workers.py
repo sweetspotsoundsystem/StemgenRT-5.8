@@ -1,6 +1,6 @@
 """Partition a trusted, joint 13-state FP32 mask export for two parallel stages.
 
-Only the recorded joint mask and contextual-mask architectures are accepted.
+Only the recorded joint, contextual and phase-coherent masks are accepted.
 The children retain original nodes, tensors and names. Each call reads a
 single immutable state bank and commits the next bank after final assembly.
 """
@@ -17,7 +17,8 @@ STATES = tuple(f"{s}_{kind}" for s in STEMS for kind in (
 INPUTS = ("audio_chunk",*STATES)
 OUTPUTS = ("separated_chunk",*("next_"+s for s in STATES))
 SCHEMAS = {"experimental-mask-competition-fp32-v1":"stereo-mask-competition-v1",
-           "experimental-contextual-masks-fp32-v1":"contextual-stereo-masks-v1"}
+           "experimental-contextual-masks-fp32-v1":"contextual-stereo-masks-v1",
+           "experimental-coherent-masks-fp32-v1":"phase-coherent-stereo-masks-v1"}
 STAGES = ((0,1,2),(3,4,5),(6,))
 
 

@@ -83,7 +83,8 @@ def signature(out,h,step):
 def fit(p,h,out,peers,*,recipe=RECIPE,prepare=data.prepare):
     """Use the same update addresses and recovery evidence for any matched readout."""
     require_cuda(p)
-    if (recipe.arms!=ARMS or recipe.steps!=TOTAL or recipe.replays!=TEST_STEPS
+    if (len(recipe.arms)!=len(ARMS) or len(set(recipe.arms))!=len(ARMS)
+            or p.get("arms")!=list(recipe.arms) or recipe.steps!=TOTAL or recipe.replays!=TEST_STEPS
             or p.get("schema")!=recipe.schema):
         raise ValueError("Adapter and registered optimizer schedule differ")
     checked = partial(engine.checked,recipe=recipe)

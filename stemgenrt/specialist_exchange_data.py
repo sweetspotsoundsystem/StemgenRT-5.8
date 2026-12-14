@@ -117,7 +117,7 @@ def example(media,kinds):
     return tuple(torch.stack(t) for t in zip(*pairs,strict=True))
 
 
-def _capture(peers,dry,refs,start,guard):
+def _capture(peers,dry,refs,start,guard,*,observe=None):
     """Retain one overlap frame and, if available, the preceding message.
 
     The first scored sample is emitted one hop after start. The preceding
@@ -133,12 +133,16 @@ def _capture(peers,dry,refs,start,guard):
     padded = F.pad(dry,(0,HOP))
     state = stream.begin(peers,batch)
     parts = [[],[],[],[],[]]
+    extra = []
     first = start//HOP
     keep = max(0,first-1)
     for left in range(0,n+HOP,BLOCK):
         guard()
         x = padded[...,left:left+BLOCK]
-        bands,spectrum,wave,state = stream.analyze(peers,x,state)
+        if observe is None:
+            bands,spectrum,wave,state = stream.analyze(peers,x,state)
+        else:
+            bands,spectrum,wave,state,long = stream.analyze(peers,x,state,return_long=True)
         past = left//HOP
         h = max(0,keep-past)
         s = max(0,first-past)
@@ -148,7 +152,11 @@ def _capture(peers,dry,refs,start,guard):
         if s<spectrum.size(2):
             parts[3].append(spectrum[:,:,s:])
             parts[4].append(wave[...,HOP*s:])
+            if observe is not None:
+                extra.append(observe(spectrum[:,:,s:],long[:,:,s:]))
     rows = [torch.cat(v,dim=axis).contiguous() for v,axis in zip(parts,(1,1,1,2,2),strict=True)]
+    if observe is not None:
+        rows.append(torch.cat(extra,dim=1).contiguous())
     rows.extend((dry[...,start:].clone(memory_format=torch.contiguous_format),
                  refs[...,start:].clone(memory_format=torch.contiguous_format)))
     return tuple(rows)

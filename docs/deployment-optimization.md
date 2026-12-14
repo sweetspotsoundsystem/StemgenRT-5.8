@@ -81,12 +81,14 @@ References: [ONNX GRU](https://onnx.ai/onnx/operators/onnx__GRU.html),
 [ONNX Runtime profiling](https://onnxruntime.ai/docs/performance/tune-performance/profiling-tools.html),
 [ONNX Runtime quantization](https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html).
 
+
 ## Parallel synthesis for joint mask models
 
-Two experimental joint exports support this layout. The first exchanges
+Three experimental joint exports support this layout. The first exchanges
 stereo mask estimates at each frequency. The second includes the current
-recurrent band description in those messages. Both use the same 13-state
-interface. Use a trusted, verified FP32 export of the `joint` arm and the
+recurrent band description in those messages. The third compares phase
+and power across the existing short and long windows. All three use the
+same 13-state interface. Use a trusted, verified FP32 export of the `joint` arm and the
 digest from its export record. Choose a new output directory.
 
 ```sh
