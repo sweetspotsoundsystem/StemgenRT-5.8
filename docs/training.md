@@ -2475,3 +2475,83 @@ from `endpoint.json`. The renderer includes adjacent blocks for interpolation
 and the filter context around each chunk. This study reuses development
 artists. A positive result still needs independent validation, complete
 recordings, native parity and listening tests before release.
+
+## Communication between the live specialists
+
+The experimental `specialist_exchange` modules take the released independent
+Drums, Bass and Vocals EMA checkpoints. The three original recurrent stacks,
+mask decoders and Drums waveform branch stay frozen. Other stays the exact
+residual of the delayed stereo input. There is no fourth pass or future
+analysis.
+
+On the final recurrent layer of each frequency band, learn a projection to
+32 private values and two messages of eight values each. The local control
+retains both messages. The current arm sends each message to one of the other
+two specialists. The previous arm sends the same information one hop later
+and stores the 912 outgoing values as a fourteenth streaming state. Route
+by overlap on the 513 common frequency bins, accounting for the 17 Bass
+bands and 20 Drums and Vocal bands. A separate network for each receiver
+modifies the features entering its original mask decoder. Corrections are
+zero initially. All three arms have 28,704 trainable parameters.
+
+### Training and recovery
+
+Use a private, checksum-bound study plan. It identifies the three original
+EMA files, studio manifest, commercial source recordings, training and
+evaluation addresses, deterministic CUDA runtime, artist exclusions and
+source inventory. The original crop recipe is checked by hash. This specific
+experiment requires those private inputs. Keep all records outside source
+distributions. Expose the single registered GPU and use the plan's workspace
+setting. Run each stage only with an authorized GPU reservation.
+
+```sh
+python -m stemgenrt.specialist_exchange_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.specialist_exchange_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+```
+
+Use the same 280 training excerpts for every arm. Pair each ordinary
+mixture with one genuine isolated or muted input. With 88,064 samples of
+prior audio, measure 65,536 samples per cut, including the true preceding
+analysis frame and synthesis overlap. Cache frozen features on CUDA for
+the 560 physical inputs. Each update draws two artists. Optimize log
+relative squared waveform error with a 15% compressed complex spectral
+term. Ordinary examples receive 80% weight. Scale each error against
+the same unmodified baseline with a floor relative to input power.
+
+Take 1,120 AdamW steps per arm. Keep the final exponential average.
+Atomic recovery files include all three students, Adam moments, moving
+averages, cursor, histories, RNG, backend configuration and feature hashes.
+With a new GPU reservation, rerunning the fitting stage on an unfinished
+study verifies the regenerated cache before restoring the last committed
+step. Steps 2 and 561 are each replayed on all three arms to compare exact
+post-update states. No CPU optimization fallback is supported.
+
+### Development comparison
+
+Use 40 studio and 64 commercial artists disjoint from the adapter training
+artists. These recordings were used in previous research. Test two passages
+per artist under 11 conditions, including eight solo and missing-source
+controls. Compare the same samples with ordinary history, a reset, and a jump
+from the other passage. Measure the first 4,096 samples separately.
+Use a paired artist bootstrap with equal stratum weights. The primary
+current-hop arm needs a four-stem mean gain of 0.2 dB over release and
+0.05 dB over local on both panels, with positive lower confidence limits.
+The screen also checks stem means, win fraction, cues, controlled changes,
+coverage and added dense operations. Report the previous-hop arm separately.
+
+### Experimental export
+
+```sh
+python -m stemgenrt.specialist_exchange_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm current --destination "$NEW_GRAPH"
+```
+
+The FP32 graph processes one 128-sample hop at 44.1 kHz. Preserve all
+returned states for the next hop and reset them on a discontinuous seek.
+Flush with one zero hop and remove the initial 128-sample graph delay.
+The local and current graphs have 13 states. The previous graph adds
+`pending_messages`. The architecture keeps the 256-sample synthesis-frame
+latency target. The current-hop graph requires cooperation before decoding,
+so independent host partitioning and timing have to be verified separately.
+The previous-hop graph permits delayed messaging but still requires explicit
+host support. No default model, downloader or production graph is changed.
