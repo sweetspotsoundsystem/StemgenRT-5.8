@@ -88,6 +88,7 @@ class AdapterRecipe:
     rate: Callable
     replays: tuple
     targets: Callable = loss.targets
+    objective: Callable | None = None
 
 
 def _predict_train(peers,rows,adapter=None):
@@ -215,7 +216,10 @@ def update(p,peers,cache,systems,step,*,recipe=DEFAULT):
         y = recipe.predict(peers,rows,model)
         if step==1 and not torch.equal(y,parent):
             raise ArithmeticError("Zero residual changed the released training baseline")
-        value,natural,guard = loss.objective(y,prepared)
+        if recipe.objective is None:
+            value,natural,guard = loss.objective(y,prepared)
+        else:
+            value,natural,guard = recipe.objective(y,prepared,arm)
         if not torch.isfinite(value):
             raise ArithmeticError("Nonfinite loss")
         value.backward()
