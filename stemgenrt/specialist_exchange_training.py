@@ -77,7 +77,7 @@ def seal(value):
 
 @dataclass(frozen=True)
 class AdapterRecipe:
-    """The CUDA optimizer and replay rules are common to both streaming readouts."""
+    """The CUDA optimizer and replay rules are shared across streaming readouts."""
     schema: str
     arms: tuple
     make: Callable
@@ -87,6 +87,7 @@ class AdapterRecipe:
     peak: float
     rate: Callable
     replays: tuple
+    targets: Callable = loss.targets
 
 
 def _predict_train(peers,rows,adapter=None):
@@ -200,7 +201,7 @@ def update(p,peers,cache,systems,step,*,recipe=DEFAULT):
         raise RuntimeError("Every training tensor must be on the authorized GPU")
     with torch.no_grad():
         parent = recipe.predict(peers,rows)
-        prepared = loss.targets(parent,rows[-1],rows[-2])
+        prepared = recipe.targets(parent,rows[-1],rows[-2])
     students,ema,opts = systems
     learning_rate = recipe.rate(step)
     summary = {}

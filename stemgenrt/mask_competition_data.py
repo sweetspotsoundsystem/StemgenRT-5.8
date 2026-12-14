@@ -227,7 +227,7 @@ def predict(peers,rows,adapter=None,cues=None):
     return stream.combine(dry,[v[...,HOP:] for v in out])
 
 
-def prepare(p,peers,shard):
+def prepare(p,peers,shard,*,capture_fn=capture):
     require_cuda(p)
     if type(shard) is not int or not 0<=shard<SHARDS:
         raise ValueError("Unexpected shard")
@@ -258,7 +258,7 @@ def prepare(p,peers,shard):
             a,b = (tuple(t.to(DEVICE) for t in intervention(media[j],"natural")) for j in (i,donor))
             change = transition(a,b,row["view"])
             dry,reference = (torch.stack(pair) for pair in zip(a,change,strict=True))
-        rows = capture(p,peers,dry,reference)
+        rows = capture_fn(p,peers,dry,reference)
         cache[i] = rows
         receipts.append(dict(index=i,sha256=base.digest(rows)))
         if len(cache)%20==0:

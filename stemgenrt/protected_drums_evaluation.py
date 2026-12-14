@@ -117,12 +117,12 @@ def compare(record,reference,keys):
 
 
 @torch.no_grad()
-def singles(p,peers,adapters,materials,audit):
+def singles(p,peers,adapters,materials,audit,*,measure=play.measure):
     out = []
     for i,a in enumerate(materials):
         cases = {}
         for k,x,y,start in original.clips(a,materials[1-i]):
-            cases[k] = play.measure(p,peers,adapters,x,y,start,audit and k in ("natural","cold","jump"),
+            cases[k] = measure(p,peers,adapters,x,y,start,audit and k in ("natural","cold","jump"),
                                     vocal_levels=k=="natural")
         if (tuple(cases)!=original.VIEWS or len({cases[k]["aligned"] for k in ("natural","cold","jump")})!=1):
             raise ArithmeticError("Wrong single-track conditions")
@@ -131,7 +131,7 @@ def singles(p,peers,adapters,materials,audit):
 
 
 @torch.no_grad()
-def decks(p,peers,adapters,materials,audit):
+def decks(p,peers,adapters,materials,audit,*,measure=play.measure):
     out = []
     for i in range(2):
         require_cuda(p)
@@ -139,16 +139,15 @@ def decks(p,peers,adapters,materials,audit):
         tests = {}
         for key in data.masks.MODES:
             wave,target = data.masks.transition(a,b,key)
-            tests[key] = play.measure(p,peers,adapters,wave[None],target[None],data.base.WARM,audit)
+            tests[key] = measure(p,peers,adapters,wave[None],target[None],data.base.WARM,audit)
         out.append(tests)
     return out
 
 
-def score(p,h,out,peers,adapters):
+def paired_rows(p,h,out,peers,adapters,*,metadata,check,measure):
     require_cuda(p)
     tracks = data.base.corpus.tracks(p)
     groups,duos,files,repeat = {},{},{},{}
-    endpoints = {k:v["endpoint"]["sha256"] for k,v in p["trained"].items()}
     for panel in data.PANELS:
         folder = out/panel
         folder.mkdir(exist_ok=True)
@@ -161,12 +160,12 @@ def score(p,h,out,peers,adapters):
             relative = str(Path(panel)/stem)
             file = folder/(stem+".gz")
             key = relative+".gz"
-            head = dict(plan_sha256=h,endpoints=endpoints,device="cuda:0",panel=panel,index=idx,**extra)
+            head = dict(plan_sha256=h,**metadata,device="cuda:0",panel=panel,index=idx,**extra)
             views = data.masks.MODES if pair else original.VIEWS
             if not file.exists() or idx==0:
-                cuts = fn(p,peers,adapters,materials,idx==0)
+                cuts = fn(p,peers,adapters,materials,idx==0,measure=measure)
                 record = dict(**head,cuts=cuts)
-                if idx==0 and cuts!=fn(p,peers,adapters,materials,False):
+                if idx==0 and cuts!=fn(p,peers,adapters,materials,False,measure=measure):
                     raise ArithmeticError("Repeated measurements changed")
                 if file.exists():
                     if compressed(file)!=record:
@@ -177,10 +176,7 @@ def score(p,h,out,peers,adapters):
             if (key in files or any(record[k]!=v for k,v in head.items()) or len(record["cuts"])!=2
                     or any(tuple(v)!=views for v in record["cuts"])):
                 raise ValueError("Missing or duplicated comparison")
-            if panel in data.PANELS[:2]:
-                compare(record,previous(p,"masks",relative),("release","joint"))
-                if not pair:
-                    compare(record,previous(p,"bands",relative),("release","current","local"))
+            check(record,relative,pair)
             files[key] = sha(file)
             if idx==0:
                 repeat[key] = files[key]
@@ -202,6 +198,18 @@ def score(p,h,out,peers,adapters):
             if entry is None:
                 one(i)
     require_cuda(p)
+    return groups,duos,files,repeat
+
+
+def score(p,h,out,peers,adapters):
+    def verify(record,relative,pair):
+        if record["panel"] in data.PANELS[:2]:
+            compare(record,previous(p,"masks",relative),("release","joint"))
+            if not pair:
+                compare(record,previous(p,"bands",relative),("release","current","local"))
+    endpoints = {k:v["endpoint"]["sha256"] for k,v in p["trained"].items()}
+    groups,duos,files,repeat = paired_rows(p,h,out,peers,adapters,metadata=dict(endpoints=endpoints),
+                                          check=verify,measure=play.measure)
     data.base.verify_parents(peers)
     result = metrics.report(groups,duos)
     if len(files)!=319 or len(repeat)!=8:

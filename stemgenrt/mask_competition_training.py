@@ -80,8 +80,17 @@ def signature(out,h,step):
     return engine.seal(selected)
 
 
-def fit(p,h,out,peers):
+def fit(p,h,out,peers,*,recipe=RECIPE,prepare=data.prepare):
+    """Use the same update addresses and recovery evidence for any matched readout."""
     require_cuda(p)
+    if (recipe.arms!=ARMS or recipe.steps!=TOTAL or recipe.replays!=TEST_STEPS
+            or p.get("schema")!=recipe.schema):
+        raise ValueError("Adapter and registered optimizer schedule differ")
+    checked = partial(engine.checked,recipe=recipe)
+    new = partial(engine.new,recipe=recipe)
+    update = partial(engine.update,recipe=recipe)
+    restore = partial(engine.restore,recipe=recipe)
+    bundle = partial(engine.bundle,recipe=recipe)
     state = out/"recovery.pt"
     if state.exists():
         digest = sha(state)
@@ -92,12 +101,12 @@ def fit(p,h,out,peers):
     for shard in range(len(history)//data.BATCHES,data.SHARDS):
         require_cuda(p)
         with torch.random.fork_rng(devices=[DEV]):
-            cache,info = data.prepare(p,peers,shard)
+            cache,info = prepare(p,peers,shard)
         record = out/f"features-{shard}.json"
         receipt = dict(plan_sha256=h,device="cuda:0",shard=shard,clips=info,sha256=engine.seal(info))
         if record.exists():
             if read(record)!=receipt:
-                raise ArithmeticError("Regenerated mask features differ")
+                raise ArithmeticError("Regenerated features differ")
         else:
             save(record,receipt)
         stop = (shard+1)*data.BATCHES
