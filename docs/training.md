@@ -2642,3 +2642,92 @@ flush hop. Continue all states across adjacent blocks and reset them
 for a fresh seek. This design needs all three masks before synthesis.
 Time the complete graph on the target host, including the cost of
 synchronizing the three specialists, before considering a plugin change.
+
+## Protected Drums and residual Other
+
+This optional branch uses the fitted current-hop band messages. Only the
+Drums specialist reads its peers. Keep the original Bass and Vocals samples,
+the original Drums waveform path and the original three output masks. Decode
+a second Drums mask and retain its own stereo overlap. Reconstruct Other
+from the same delayed mixture after applying a Drums correction.
+
+### Protection in the emitted hop
+
+Taper the change over the first and last eight samples of every stereo
+hop. Leave its two endpoints unchanged. For both Drums and Other, constrain
+the power of the output and the power of its difference from the physical
+mixture. These are the squared errors against silence and a perfectly
+isolated source, respectively. They cannot identify a hidden source in an
+ordinary recording.
+
+For each constraint solve the quadratic inequality for the largest
+fraction of the proposed change whose new squared norm stays within
+0.06 dB of the original. Use the smallest of the four fractions. Check
+the actual float32 result after reconstructing Other and fall back to the
+original hop on a violation of the 0.075 dB check. Keep silence fixed.
+Audit the emitted stereo hops again in float64 with a 0.08 dB limit.
+This constrains leakage under specific interventions. Audition the
+boundaries and measure the ordinary music and mute conditions separately.
+
+### Training, recovery and evaluation
+
+The protection has no learned weights. For a new fit use a registered
+band training plan with the three released parents and the full training
+inventory described above. The training entry point uses the original
+matched local, current and previous arms, objective, CUDA optimizer,
+recovery state and replay checks. Use the original band and mask evaluation
+commands to generate the reference results. The transfer study uses their
+frozen final EMA weights throughout and makes zero further updates.
+
+```sh
+python -m stemgenrt.protected_drums_training --band-plan "$BAND_PLAN" \
+  --sha256 "$BAND_DIGEST" --output "$BAND_RECORDS"
+python -m stemgenrt.protected_drums_evaluation --plan "$TRANSFER_PLAN" \
+  --sha256 "$TRANSFER_DIGEST" --output "$TRANSFER_RECORDS"
+```
+
+The separate transfer plan binds both original plans, results, recoveries,
+measurement files, checkpoints, source hashes, metadata and recording
+addresses. The private inputs are required for reproduction. Score on
+the registered GPU. Verify the original 2,496 physical cases against the
+stored waveform hashes and energy reductions. Each completed recording or
+pair has a compressed measurement file. On an authorized restart validate
+those files and repeat the first recording and pair of every panel.
+
+Keep the original 40 studio and 64 commercial artists. Evaluate 53 more
+studio artists and 56 more commercial artists, checking for overlap with
+the adapter inventory, earlier panels and reserved artists by normalized
+name, title and audio hashes. Use two metadata-selected passages outside
+the listed earlier comparison intervals for each additional artist.
+Some recordings have been studied before. This is a transfer diagnostic
+and carries no claim of a previously untouched test set.
+
+Use all eight combinations of original and communicating Drums, Bass and
+Vocals to attribute the change in Other. Average each specialist's marginal
+contribution across the six possible insertion orders. Also report how often
+using the tapered or protected correction would reduce the combined Drums
+and Other squared error over 128, 2,048 and 65,536 samples. That last analysis
+uses references after playback and cannot drive the real-time system.
+
+Compare protected Drums with the release and a protected local-only
+control. Retain the same minimum gains, artist coverage, per-stem, isolation,
+mute and cue requirements. Include fades and hard cuts in both directions
+for 106 artist pairs. The extra commercial collection gets equal weight per
+eligible artist. Report Vocal power for its eight instrumentals even when
+the reference fails the four-source activity test. Keep the protected
+all-source version as a diagnostic. No score authorizes deployment.
+
+### Streaming export
+
+```sh
+python -m stemgenrt.protected_drums_export --band-plan "$BAND_PLAN" \
+  --sha256 "$BAND_DIGEST" --endpoint-sha256 "$BAND_ENDPOINT" \
+  --destination "$NEW_GRAPH"
+```
+
+Keep all 14 states across contiguous blocks. Zero them together after a
+seek and flush once at the end. The additional stereo overlap contains
+256 floats. There is no additional lookahead. The new path adds 725,792
+dense multiply-adds per hop, two inverse transforms and the sample-domain
+checks. Measure the complete graph on the target host before considering
+its use in a DJ application. The released models and defaults stay unchanged.

@@ -115,24 +115,29 @@ def decode(peers, bands, spectrum, waveform, tails, *, export=False, batched_gra
     return synthesize(peers,masks,spectrum,waveform,tails,export=export)
 
 
+def synthesis_frame(child,masks,spectrum,previous,*,export=False):
+    """Original spectral synthesis for one independently stateful source."""
+    if export:
+        masks = masks.permute(0,2,3,1,4,5)
+        a,b = spectrum[:,None,...,0],spectrum[:,None,...,1]
+        separated = torch.stack((a*masks[...,0]-b*masks[...,1],
+                                 a*masks[...,1]+b*masks[...,0]),-1)
+        frames = _IRFFT1024.apply(separated.reshape(2,513,2))
+        f = frames[...,768:].reshape(1,1,2,256)*child.synthesis.spectral_window
+        emitted = (f[...,:H]+previous)/child.synthesis.spectral_denominator
+        tail = f[...,H:]
+    else:
+        masks = torch.view_as_complex(masks.contiguous()).permute(0,2,3,1,4)
+        emitted,tail = child.synthesis.spectral(spectrum[:,None]*masks,previous)
+    return emitted[:,0],tail
+
+
 def synthesize(peers, decoded, spectrum, waveform, tails, *, export=False):
     """Apply three aligned complex masks to the same carrier without changing the waveform branch."""
     outputs,new = [],[]
     for source,masks,previous in zip(link.SOURCES,decoded,tails,strict=True):
-        child = peers[source]
-        if export:
-            masks = masks.permute(0,2,3,1,4,5)
-            a,b = spectrum[:,None,...,0],spectrum[:,None,...,1]
-            separated = torch.stack((a*masks[...,0]-b*masks[...,1],
-                                     a*masks[...,1]+b*masks[...,0]),-1)
-            frames = _IRFFT1024.apply(separated.reshape(2,513,2))
-            f = frames[...,768:].reshape(1,1,2,256)*child.synthesis.spectral_window
-            emitted = (f[...,:H]+previous)/child.synthesis.spectral_denominator
-            tail = f[...,H:]
-        else:
-            masks = torch.view_as_complex(masks.contiguous()).permute(0,2,3,1,4)
-            emitted,tail = child.synthesis.spectral(spectrum[:,None]*masks,previous)
-        outputs.append(emitted[:,0]+waveform if source==D else emitted[:,0])
+        emitted,tail = synthesis_frame(peers[source],masks,spectrum,previous,export=export)
+        outputs.append(emitted+waveform if source==D else emitted)
         new.append(tail)
     return tuple(outputs),tuple(new)
 

@@ -16,7 +16,9 @@ def interface(model,model_type=stream.StreamingExchange):
         raise ValueError("Expected an evaluation-mode exchange model")
     stream.verify(model.peers)
     names = [k+"_"+s for k in link.SOURCES for s in model.peers[k].state_names]
-    if model.adapter.arm=="previous":
+    if hasattr(model,"additional_states"):
+        names.extend(model.additional_states)
+    elif model.adapter.arm=="previous":
         names.append("pending_messages")
     states = model.initial_state(1)
     if len(names)!=len(states) or len(set(names))!=len(names):
