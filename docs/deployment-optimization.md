@@ -594,3 +594,27 @@ normalization, pointwise operations and host scheduling are excluded
 from that estimate. Multiplication can introduce new frequencies.
 Check for audible sidebands and verify callback timing on the intended
 device before any deployment change.
+
+## Export the dilated temporal filters
+
+Use `stemgenrt.dilated_remix_export` for experimental one-hop FP32
+playback. Supply 128 stereo samples per call at 44.1 kHz. Omit the
+first emitted hop, feed a final zero hop and trim any partial block.
+The 256-sample algorithmic latency includes no extra delay for the
+temporal layers. Their longer context comes from previous inputs.
+
+Each deck has the 13 original states and four more tensors. Save the
+original estimates in `[1,4,2,128]`, the short filters in
+`[1,1,2,3,36]`, the packed layer inputs in `[1,2,254,24]` and the
+last interpolation values in `[1,1,3,2]`. The seven layers reserve
+2, 4, 8, 16, 32, 64 and 128 history slots each, in that order.
+The compact control reads only the last two slots per layer.
+An exact restore uses every state with the matching graph, track
+and location. Reset all states on an unrelated load.
+
+Each version adds 167,216 parameters, 13,438 FP32 state values and
+an estimated 484,480 dense multiply-accumulates per hop. The estimate
+excludes grouping, nonlinearities, interpolation, memory movement
+and scheduling. Check for aliasing and audible noise from changes
+in the interpolation limits. Measure actual deadline behavior on
+the deployment device before considering a release change.

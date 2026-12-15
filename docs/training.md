@@ -4271,3 +4271,67 @@ reused artist panels. Inspect individual stems, mutes, solos, cuts
 and crossfades. A change against the reflected control measures the
 effect of timing in this training run. A single seed cannot establish
 robustness to initialization.
+
+## Read the signed waveform history at a lower sample rate
+
+In `stemgenrt.dilated_remix`, a temporal network supplies a second
+waveform to each of the three adaptive stereo filters. The working
+hypothesis is that more than one cycle of a low note can help separate
+a sustained Bass note from a simultaneous kick. The model keeps the
+three released specialists frozen. Other remains the dry input minus
+the corrected Drums, Bass and Vocals outputs.
+
+Group the four original stereo estimates into nonoverlapping blocks of
+16 samples and take each block's mean. Divide all channels by a common
+scale for that hop. The scale is the square root of the sum of the
+four estimates' mean square powers, with a floor of 1e-12 under the
+square root. This gives eight signed four-source inputs per ear per
+hop at 2,756.25 groups per second. Group averaging is an inexpensive
+low-pass operation. It leaves some energy above the new Nyquist limit.
+
+Apply a shared bias-free projection to 24 channels. Each of seven
+residual layers reads its own input at the current time and at delays
+d and 2d. Add one half of the tanh of a bias-free linear projection
+of those values. Preserve separate activations for the two ears.
+
+- `joint` uses spacings of 1, 2, 4, 8, 16, 32 and 64 groups. Each
+  temporal output can use 255 normalized groups spanning 4,080 samples.
+- `compact` uses seven unit spacings. Its field is 15 normalized groups
+  spanning 240 samples. It has the same parameter and arithmetic counts.
+- `local` uses the long field with private neural features. All versions
+  see the same unmodified audio, including the four source estimates.
+
+The receptive fields describe the temporal layers. Normalization and
+filter prediction can use the complete emitted hop, and the frozen
+specialists have their own recurrent states. For every group the
+predictor combines its temporal features using one learned row per
+source and hop. Apply tanh, then scale by the source activity gate
+and half the smaller of the dry and source RMS levels. Interpolate
+linearly to each new value over 16 samples. Cap the preceding value
+at the current limits when a new hop begins. This bound applies only
+to the interpolated path. The short adaptive filters retain their
+original limits.
+
+Cache 32 extra hops of normalized input groups for the temporal
+history and one preceding hop for the filter and interpolation
+histories. Recompute the changing hidden activations at every training
+step. Use the original four training shards, the adaptive filter
+objective and its isolation loss floor. Both waveform heads start with
+zero correction. Train each of the three versions for 2,240 updates
+on the registered CUDA device. Verify identical checkpoint replays
+at steps 2 and 1,121.
+
+```sh
+python -m stemgenrt.dilated_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.dilated_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.dilated_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the registered private files and the four development panels.
+Retain individual sources, solos, mutes, hard cuts and crossfades.
+Check all reference outputs against the protected Drums evaluation.
+For each test also save half the squared energy of the difference
+between Drums and Bass errors and half the energy of their sum.
+These two quantities must add to the two individual error energies.
+Keep this diagnostic separate from the primary four-stem screen.
