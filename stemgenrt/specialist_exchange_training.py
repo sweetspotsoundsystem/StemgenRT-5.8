@@ -76,6 +76,13 @@ def seal(value):
 
 
 @dataclass(frozen=True)
+class SupervisedPrediction:
+    """Optional training-only features accompany an otherwise ordinary prediction."""
+    waveform: torch.Tensor
+    messages: torch.Tensor
+
+
+@dataclass(frozen=True)
 class AdapterRecipe:
     """The CUDA optimizer and replay rules are shared across streaming readouts."""
     schema: str
@@ -214,7 +221,8 @@ def update(p,peers,cache,systems,step,*,recipe=DEFAULT):
         opt.param_groups[0]["lr"] = learning_rate
         opt.zero_grad(set_to_none=True)
         y = recipe.predict(peers,rows,model)
-        if step==1 and not torch.equal(y,parent):
+        waveform = y.waveform if isinstance(y,SupervisedPrediction) else y
+        if step==1 and not torch.equal(waveform,parent):
             raise ArithmeticError("Zero residual changed the released training baseline")
         if recipe.objective is None:
             value,natural,guard = loss.objective(y,prepared)

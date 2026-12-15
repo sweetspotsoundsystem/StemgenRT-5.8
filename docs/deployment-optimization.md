@@ -335,3 +335,23 @@ one-hop plugin replacement.
 The graph uses the ONNX GRU operator for several recurrent steps. Its
 rounding can differ from the one-hop implementation. Check all outputs,
 state, transitions, resets and device deadlines on the playback host.
+
+## Export the spill reports and adaptive filters
+
+The experimental spill remix predicts two signed messages per specialist.
+It uses each report to form the filter coefficients for that hop. The
+messages do not persist. Only the current estimates, physical measurements
+and hidden codes enter the prediction. The training references never run
+in the exported graph.
+
+The 165,464 parameters of the readout add 298,624 dense multiply-adds per
+hop, excluding pointwise operations and scheduling. Use the original 13
+specialist states and the two adaptive remix histories. Preserve all 15
+states separately for each deck, including 1,240 floats of filter history.
+The 128-sample hop, one-hop output alignment and 256-sample algorithmic
+delay stay fixed. Reset on a discontinuity or restore an exact cue.
+
+The file export command also accepts a registered spill remix endpoint
+and any of its three arms. File preparation and the live one-hop interface
+have different scheduling requirements. Both need listening and timing
+checks on the target host. Keep the released model unchanged.

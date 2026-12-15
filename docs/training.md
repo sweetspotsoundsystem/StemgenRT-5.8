@@ -3994,3 +3994,79 @@ Use the registered GPU and plan for training and scoring. Verify all
 the release and the private control across the same 213 development
 artists and 106 artist pairs. Report the difference from the smoothed
 control separately. These panels have guided earlier development.
+
+## Teach the specialists to report spill
+
+The Drums, Bass and Vocals networks each produce a waveform. The dry
+signal minus their sum gives Other. A second set of nine-tap stereo
+filters can correct the three foreground estimates. Each filter takes
+a private code and two short messages. This study gives the messages
+specific training targets. It asks if Bass can predict a correction for
+Drums more accurately than Drums can predict it from its own features.
+
+### What each message predicts
+
+There are three pairs of foreground specialists. Each member of a pair
+describes both outputs in the same order, following Drums, Bass, Vocals.
+The sender reads its own hidden features and the same 24 physical
+measurements of the original signals as the other two specialists.
+All the reports for a frame are produced before any are used.
+
+For each output in the pair let r be the desired waveform minus the
+original estimate. Compare r to three candidate signals p, the two
+original estimates in the pair and Other. Use mid and side separately,
+each with delays of zero and 32 samples. The resulting 24 values are
+ordered by output, candidate, stereo mode and delay. Predict each one
+with a bounded signed channel. Report targets use the following rule.
+
+    target = 2 mean(r p) / (mean(r²) + mean(p²) + 0.001 P + 1e-12)
+
+P is the power of the stereo dry signal averaged over both channels.
+All means use the same 256-sample weights. The first half rises with
+the filter's half cosine and the second half falls with its complement.
+The weights sum to 128. Each report describes the two hops over which a
+coefficient applies. A positive value means that adding a small amount of
+p in this mode would reduce the weighted error in that output. Negative
+values favor subtraction. The absolute value is at most one because the
+energy in r plus or minus p is nonnegative. This score leaves out the
+effect on the residual Other.
+
+The reference calculation can see the next hop during training. Exclude
+the first and last scored hops so all delayed samples and both halves of
+the weight are present. Prediction sees only information available at
+the normal streaming deadline. No target samples enter the encoder.
+All scored hops still contribute to the waveform and spectral losses.
+
+### Matched comparisons
+
+- `joint` receives the reports for its two pairs from the other specialists.
+- `local` uses the same topics and targets. The receiver supplies its own
+  prediction of both reports, keeping the frame, filter and size fixed.
+- `latent` has the joint routing with the report penalty set to zero.
+
+Use the adaptive remix loss, isolation floor and waveform cache. For the
+two supervised arms add twice the mean squared report error to each
+example before weighting ordinary and intervention examples. Keep 80%
+weight on ordinary excerpts. All three systems use the same initialization
+and training order. Their final filter projections start at zero.
+
+Keep the original networks frozen. Train on four shards of 280 ordinary
+examples and 280 interventions each. Process four passes per shard with
+four physical examples per update and 2,240 updates per arm. Rebuild and
+verify the cached feature hashes after a restart. Replay steps 2 and 1,121
+from saved optimizer and moving average state. Evaluate the final moving
+averages on the registered GPU.
+
+```sh
+python -m stemgenrt.spill_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.spill_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.spill_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Check all 5,110 release fingerprints and repeat 104 measurements. Use the
+same four development panels and the adaptive filter screen. Report the
+paired difference from unsupervised messages separately. On ordinary
+excerpts retain the target, prediction and error energies for each
+directed message. These diagnostics have no role in selection. Earlier
+studies have already used the 213 artists and 106 pairs.
