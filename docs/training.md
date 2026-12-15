@@ -4212,3 +4212,62 @@ reused development panels, compare joint with the release and local.
 Compare joint with trailing separately to measure the effect of using
 the available audio at positive offsets. Keep transitions, individual
 stems, physical mutes and solos in the evaluation.
+
+## Reshape a stem with the power of its complement
+
+The modulation experiment in `stemgenrt.modulation_remix` tests whether
+peaks in the rest of the mix reveal errors in a source estimate. A DJ
+may hear a kick in an exposed vocal or hear the vocal dip on a downbeat.
+The hypothesis is that the timing of such a peak is useful even inside
+one 128-sample hop. This design does not assume any specific mastering
+process or a known compressor setting.
+
+Use the four estimates from the unmodified streaming separator. For
+each source, subtract it from the aligned dry signal to get the other
+three together. Compute stereo mean power per sample in that complement.
+Smooth it with a centered nine-sample moving average, truncating the
+window at either edge of the emitted hop. For smoothed power p and its
+hop mean m, form the signed contrast (p − m) / max(p + m, 1e-12).
+
+Let w be a taper with 16-sample cosine edges and e the instantaneous
+stereo mean power of the source. Subtract the mean of the contrast
+weighted by e times w. Multiply the centered contrast by w / 2 and
+apply the resulting scalar to both channels of the source. Set the
+extra waveform to zero if the total weight falls below 1e-12.
+
+The resulting waveform has zero stereo inner product with its own
+source over the hop up to rounding. Each extra sample is bounded in
+absolute value by the corresponding original. A delayed or filtered sum
+of these waveforms need not share either property. Test the following
+three versions with the same peaks, energy coincidences and power
+variation available to each filter predictor.
+
+- `joint` uses the four modulated signals and the four original outputs.
+  The predictors can exchange neural features between specialists.
+- `reflected` reverses each contrast curve in time within its hop before
+  centering. It keeps the same physical summaries and peer messages.
+  This changes timing while preserving the contrast values as a set.
+- `local` uses the aligned waveforms with private neural features.
+
+Reuse the adaptive filter study's exact four-shard inventory, including
+one preceding emitted hop for both the input and coefficient histories.
+Cache only the original waveforms and frozen features on CUDA. Recompute
+the modulated waveforms for the selected arm. Start with zero filter
+adjustments and train each arm for 2,240 updates on the registered GPU.
+Use the isolation loss floor and time and frequency terms from the
+adaptive filter study. Require exact replay of steps 2 and 1,121.
+
+```sh
+python -m stemgenrt.modulation_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.modulation_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.modulation_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the private inputs recorded in the plan. Require the exact protected
+Drums release reference for each evaluation passage. Compare joint
+with the release, private control and reflected control on all four
+reused artist panels. Inspect individual stems, mutes, solos, cuts
+and crossfades. A change against the reflected control measures the
+effect of timing in this training run. A single seed cannot establish
+robustness to initialization.
