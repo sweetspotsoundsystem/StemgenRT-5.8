@@ -4070,3 +4070,92 @@ paired difference from unsupervised messages separately. On ordinary
 excerpts retain the target, prediction and error energies for each
 directed message. These diagnostics have no role in selection. Earlier
 studies have already used the 213 artists and 106 pairs.
+
+## Distribute the mismatch among four filter proposals
+
+The three foreground models can each make an error, and the remaining
+Other signal inherits their combined error. This experiment gives Other
+its own proposed correction. It tests whether estimated error power
+can guide the division of the mismatch between the four corrections.
+The deployed signal for Other still uses physical subtraction.
+
+### Predict the size of the original error
+
+For each mid or side component, calculate the training label for
+stem i from the unmodified error relative to its reference waveform.
+
+    v_i = mean(error_i²) + 0.0001 mean(dry²) + 1e-12
+    target_i = v_i / sum(v)
+
+Use stereo dry power for both modes. Compute all means with the 256
+weights of one filter coefficient, the rising half cosine on the
+first hop and its complement on the second. The first scored hop has
+the necessary history. The last has no complete subsequent hop, so it
+contributes to audio losses only. Targets use reference samples during
+training. The predictor has access only to the current streaming inputs.
+
+Each of the three original readouts and one extra readout for Other
+predicts an error logit in each mode. Other sees only the 24 physical
+waveform measurements. Transform each logit z with 4 tanh(z / 4).
+Apply a four-way softmax for each mode to get predicted shares p.
+All share projections start at zero, giving equal initial shares.
+
+### Preserve the physical sum
+
+Use the original nine delays and mid and side signals. For the four
+outputs, reduce each filter proposal by an activity factor g_i.
+Keep the adaptive remix confidence curve for the output's power and
+multiply by the common confidence that no output equals the dry input.
+Use the same rule for Other. If the physical input is silent, all
+activity factors vanish.
+
+For one mode, delay and input, let b_i be a proposed filter coefficient
+and s_i = g_i p_i. Define the four corrected coefficients by
+
+    u_i = g_i b_i
+    d_i = u_i - s_i sum(u) / sum(s)
+
+Use zero if no output is active. This weighted projection minimizes
+sum((d_i - u_i)² / s_i) over active outputs subject to sum(d) = 0.
+The Lagrange multiplier for that constraint is shared by all four
+coordinates. An inactive output receives zero correction. This describes
+a single coefficient, before interpolation with the previous frame.
+It cannot guarantee unchanged error on a solo passage.
+
+Carry only the three foreground coefficient histories. The fourth row
+equals the negative sum of those rows in exact arithmetic. Apply the
+filters to the three foreground outputs and obtain Other by subtracting
+them from the aligned dry signal. Preserve the original specialist states.
+
+### Test the allocation rule
+
+- `joint` exchanges the current learned messages and uses predicted shares.
+- `local` uses private hidden features and the same learned allocation.
+  The projection couples the four filter proposals in every variant.
+- `equal` keeps the messages and share supervision. Replace p by equal
+  fractions in the projection so only relative activity affects the split.
+
+Add half the sum of squared discrepancies between target and predicted
+shares to each example's adaptive remix loss, averaging this penalty over
+both modes and complete positions. Use the same waveform cache, isolation
+floor, training order and 80% weight on ordinary examples. Every final filter
+projection starts at zero. Train on four shards of 280 original excerpts
+and 280 physical interventions each, with four passes per shard and
+2,240 GPU updates per arm. Repeat updates 2 and 1,121 from saved state
+and compare the complete checkpoint histories.
+
+```sh
+python -m stemgenrt.allocation_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.allocation_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.allocation_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Score the final exponential moving averages on the registered GPU.
+Match 5,110 original input and release fingerprints. Repeat 104 cases.
+Use the same paired artist comparisons, solo and mute tests, cue resets
+and deck transitions as the adaptive remix on the four development
+panels. Check share predictions against equal fractions on ordinary
+passages independently of model selection. A better share estimate
+does not guarantee that the projected correction is better. The original
+errors can be correlated across stems.

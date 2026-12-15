@@ -355,3 +355,195 @@ The file export command also accepts a registered spill remix endpoint
 and any of its three arms. File preparation and the live one-hop interface
 have different scheduling requirements. Both need listening and timing
 checks on the target host. Keep the released model unchanged.
+
+## Export four proposals for stereo filters
+
+The allocation remix predicts an adjustment and two error shares for
+each stem including Other. Project the proposed coefficients in each
+mode and retain the three foreground rows. Carry the 13 original
+states and the two adaptive filter histories for each deck. They
+include 1,240 floats of filter history. Reset on a seek or restore the
+appropriate state from the same file, model and preprocessing.
+
+The joint readout adds 158,200 parameters and 291,328 dense multiply-adds
+per hop. This excludes pointwise arithmetic, normalization, scheduling
+and I/O. The one-hop graph retains 128 samples of output alignment and
+256 samples of algorithmic latency. The separate file exporter can
+group up to 32 successive hops. It requires advance access to file audio.
+Neither interface has been qualified on a DJ host.
+
+### Moving the playhead on a prepared file
+
+A file deck can keep the separator running in the recording's original
+sample order. The player then reads the separated channels at the
+requested positions. For a comparison, move the stereo input first and
+run the same separator in playback order. Both routes use the same
+pre-roll, model weights, output times, fader targets and physical dry
+signal. This tests signal quality. It assumes that the required part of
+the file is already available.
+
+```python
+from stemgenrt import deck_transport as transport
+
+# audio can contain several channels or sources, with time last.
+first = transport.read_file(audio, "faster", cue=88064, offset=0, length=128)
+second = transport.read_file(audio, "faster", cue=88064, offset=128, length=128)
+```
+
+The offset is in output samples. These moves use 44.1 kHz audio.
+
+- Slower and faster use 23/25 and 27/25 of the recorded speed. Both
+  change pitch. A 129-tap Hann-windowed sinc reads the 25 fractional
+  phases. The faster path sets the cutoff to 97% of the new Nyquist
+  frequency in input coordinates. Each phase has unity DC gain.
+- Beat and half-beat repeat the previous 22,050 and 11,025 samples.
+  These are fixed durations, equivalent to one and half a beat at
+  120 BPM. At each wrap a complementary half-cosine fade mixes the
+  next 128 original samples with the loop start.
+- Reverse plays back from the last sample before the cue at unit speed.
+
+The CUDA evaluation function `measure` takes a registered plan, a
+stereo input, four aligned references and a callback that renders the
+release and the joint adaptive filters from a clean state on each call.
+All six calls start from the same 88,064 samples of history. The last
+256 gesture samples and any following zero padding are excluded. Every
+move uses the same 57,344 scored samples. Also inspect the first 4,096
+samples and 4,096 samples starting at 48,384, away from loop seams.
+Each output preserves Other as the residual of the three named tracks
+against the moved dry signal. Report both the summed error products of
+the named channels and direct squared errors for individual faders and
+linked Drums and Bass.
+
+The reference interpolator allocates buffers. Keep it off an audio
+callback. Live microphones, pitch-preserving tempo changes and cue
+availability require separate tests. This procedure does not update
+the weights or qualify a playback host.
+
+### Change tempo with a common grain sequence
+
+For a tempo move, `stemgenrt.deck_tempo` changes the spacing between
+short sections of unresampled audio. It aims to preserve the pitch
+within the sections. A splice can still affect pitch, timing and attack
+clarity. Listen on the intended material before choosing this mode.
+
+```python
+from stemgenrt import deck_tempo
+
+# dry has shape [2, frames]. sources has shape [4, 2, frames].
+# Both are aligned float32 file buffers without gradients.
+plan = deck_tempo.place(dry, "tempo_up", cue=88064, length=57344)
+changed_mix = deck_tempo.read(dry, plan)
+changed_stems = deck_tempo.read(sources, plan)
+opening = deck_tempo.read(sources, plan, offset=0, length=128)
+```
+
+Use `tempo_up` for 108% playback speed and `tempo_down` for 92%.
+The first 1,024 output samples come directly from the cue. For grain
+number i, multiply 1,024 i by the speed and round to the nearest
+integer. Add the cue to get a nominal file position. Search the 769
+integer offsets from −384 to +384 around that position. Score each
+stereo slice against the last 1,024 samples of the preceding grain.
+
+Use the inner product of the two stereo waveforms divided by the
+product of their norms with a 1e−30 lower bound. Subtract 0.01 times
+the squared offset divided by 384². The best position starts the next
+2,048-sample grain. Ties use the earliest candidate. Crossfade across
+1,024 samples with complementary half-cosine weights. Provide enough
+real file audio for the last complete grain and search range.
+
+Use the exact same placement for both ears, all estimates and every
+reference. Selecting positions independently for each stem can put
+different parts of the track under the same fader move. Recompute
+Other from the changed dry signal and the three named outputs when
+the physical sum is required. Keep the selector and tensor reads off
+the callback. They allocate and search in file space.
+
+Use `deck_tempo.measure` with the same CUDA plan, stereo file, references
+and frozen render callback as `deck_transport.measure`. It retains all
+five moves and adds both tempo changes without repeating the initial
+native render. The table measures separation against the shared
+timeline. It cannot establish the fidelity of the time change itself.
+
+## Schedule a prepared deck from the mixer position
+
+The [C++17 file queue](../examples/native_independent/file_deck.h)
+keeps one bounded history per deck. Only the worker runs the model.
+The audio thread reads copies of the required source blocks, applies
+resampling and mixes with the latest faders. A faster playhead asks for
+new audio more often. A loop within the history makes no new requests
+beyond its furthest read.
+
+Construct the queue off the audio thread. In this example the producer
+runs groups of eight hops. A block contains one 128-frame hop of four
+stereo outputs, organized by stem, then ear, then sample. A frame means
+one stereo input pair. All indices are relative to the prepared cue.
+
+```cpp
+#include "file_deck.h"
+using namespace stemgenrt::file_deck;
+using Stems = std::array<float, 4 * 2 * hop>;
+using Player = Deck<Stems, 8>;
+
+// Set up with the true number of file frames from the cue.
+Player player(44100 * 180, 512, 16);
+```
+
+Before starting playback, call `next()` on the worker until it returns
+no job. This prepares at least 16 hops, or the entire remaining file if
+shorter. Continue checking on the worker with a bounded wake-up delay.
+
+1. A job starts at input frame `job.input * hop`. Fill eight hops with
+   zeros and read `job.input_samples` valid frames into the beginning.
+   This count can be zero on a final flush. Use the same recurrent
+   history across groups.
+2. Call the grouped graph and copy its `separated_chunk` output into
+   `std::array<Stems, 8> blocks`. Copy channel `c` of hop `j` from offset
+   `(c * 8 + j) * hop` into offset `c * hop` of `blocks[j]`. Include all
+   eight outputs, even the first delayed one. The queue drops that hop
+   exactly once. Keep a separate dry buffer for physical passthrough.
+3. Call `player.publish(job, blocks)` exactly once. A false result
+   indicates a stale or altered job. Stop that stream and reinitialize
+   both its queue and separator before continuing. The returned model
+   states must never advance twice for one job.
+
+On the audio thread, request all the indices for a single callback
+together. Include the interpolation filter support and both sides of
+any loop seam. A fixed-size index array can repeat indices. Allocate
+the result space with the deck and reuse it. For ordinary forward
+playback, one output hop needs only one index. With the shared tempo
+map above and callback boundaries aligned to the cue, each of the
+two overlapping slices spans at most two native hops. Request the
+first and last hop of each slice together. Verify sufficient lead for
+both, including the jump at the next grain. The marker test covers
+extreme placement offsets with ideal worker availability.
+
+```cpp
+Status read_hop(Player& p, Index i, std::array<Stems, 1>& audio) noexcept {
+  return p.read({i}, audio);
+}
+```
+
+Use only `player.valid_samples(i)` samples per channel at the end.
+The status `ready` means the copies are complete. On any other status
+the queue clears the entire result. Choose a safe fallback for the
+current callback without waiting. A `pending` read advances the
+worker target and can be retried. An `expired` read is older than the
+retained history. A `seek` is too far ahead or spans more history
+than the queue holds. An `invalid` index is outside the file. These
+last three statuses leave demand unchanged.
+
+History includes the newest requested hop. With this configuration the
+queue holds 535 blocks, including at most seven extra from a grouped call.
+It retains about 1.49 s of native audio. The 46.4 ms target lead does
+not delay fader reads. Cold starts still take time to prepare and a live
+input cannot provide future samples. Set lead and history for the largest
+speed, wake-up delay, reverse span, loop and filter support you need.
+Ensure the worker can sustain the required rate on the target system.
+
+Use one producer, one consumer and one separator history per deck.
+Keep a queue bound to its file and cue. For a seek, prepare a new deck
+with the correct history, switch at a callback boundary and retire the
+old instance only when neither thread can still access it. The queue
+does not manage thread lifetime, disk reads or model errors.
+Run `tests/test_file_deck_clock.py` with a C++17 compiler to check
+markers, endpoint padding, cache wrap and concurrent reads.
