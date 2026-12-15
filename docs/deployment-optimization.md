@@ -640,3 +640,26 @@ estimate excludes physical feature construction, other pointwise
 operations, memory copies and scheduling. Measure callback deadlines
 and listen to the returned signals on the target host before any
 release decision.
+
+## Export the short waveform transform
+
+Use `stemgenrt.atom_remix_export` with a matching final endpoint and
+arm. The FP32 graph consumes 128 stereo samples at 44.1 kHz per call.
+Keep 15 state tensors per deck. The first 13 belong to the original
+specialists. Store the previous carriers as `[1,8,2,128]` and the
+previous filter coefficients as `[1,1,2,3,72]`. Neither path feeds
+a corrected sample back into a specialist.
+
+Discard the initial delayed output block. Flush one block of silence
+at the end and trim to the original sample count. The transform uses
+only already available estimates within one output hop. Its final
+16 samples of padding are zeros. The original 256-sample algorithmic
+latency is unchanged.
+
+Each arm adds 248,288 parameters and 2,480 state floats. Per stereo
+hop the overlap filter accounts for 360,832 multiply-accumulates,
+the two transforms for 202,752, the modulation networks for 156,672
+and the eight-input projection for 13,824. The total of 734,080
+excludes feature construction, normalization, pointwise operations,
+copies and host scheduling. Check actual callback times and listening
+quality on the deployment host before considering a release.
