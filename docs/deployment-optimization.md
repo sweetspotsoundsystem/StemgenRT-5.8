@@ -198,3 +198,28 @@ export exposes only the final estimates. Retain the intermediate
 originals explicitly to test these controls. The validation helper
 synchronizes the device and is unsuitable for use in an audio callback.
 The release manifest and its 13-state API stay unchanged.
+
+## Streaming rotations
+
+The rotation remix uses the same fifteen state tensors as the adaptive
+remix. In addition to the thirteen released states, retain the previous
+unmodified source block `[1,4,2,128]` and previous filter weights
+`[1,1,2,3,36]` for each deck. These add 1,240 FP32 values or 4,960 bytes.
+All three rotations operate inside the emitted block and leave no state.
+On a discontinuity, reset the whole stream or load an appropriate full
+state for that model. The release API stays unchanged.
+
+The 148,040 additional parameters control the existing filter bank.
+Count 281,344 dense multiply-accumulates plus 57 inner products of
+256 values per hop, for a total of 295,936. This estimate excludes
+pointwise arithmetic, memory traffic, synchronization and scheduling.
+The model keeps the 128-sample graph alignment, one flush hop and
+256-sample algorithmic delay at 44.1 kHz. Use the matching delayed dry
+signal for the residual calculation. Never feed the corrected estimates
+back into a specialist.
+
+Check FP32 outputs and state on the intended runtime. A change in
+reduction order can affect an energy check near its threshold. Norm
+preservation applies to complete stereo hops in ideal arithmetic.
+It does not imply stable energy for gain changes inside a hop or
+establish listening quality. Test playback deadlines separately.
