@@ -4159,3 +4159,56 @@ panels. Check share predictions against equal fractions on ordinary
 passages independently of model selection. A better share estimate
 does not guarantee that the projected correction is better. The original
 errors can be correlated across stems.
+
+## Use the unfinished half of each synthesis frame
+
+The preview experiment in `stemgenrt.preview_remix` uses the original
+44.1 kHz separator and its one-hop alignment. When hop t is emitted,
+the input for hop t + 1 has already arrived. Each specialist's inverse
+transform produces an overlap contribution for both hops. Preserve the
+completed original outputs exactly. Divide each still pending spectral
+contribution by the usual two-frame denominator. Put the difference
+between the incoming stereo audio and these three contributions in
+a fourth channel. The pending channels are provisional. The completed
+Drums output still includes its waveform branch.
+
+Retain the adaptive bank's original nine taps at delays of 0, 1, 2, 4,
+8, 16, 32, 64 and 128 samples. Add nine taps with positive offsets of
+1, 2, 3, 4, 6, 8, 16, 32 and 64 samples. Read complete estimates up to
+the end of the emitted hop. For the part extending beyond that boundary,
+use the first half of the provisional channels. Reduce those channels
+together when their total hop energy exceeds that of the four completed
+estimates. This limits the energy of the preview. It does not bound the
+change at each sample or guarantee the absence of pre-echo.
+
+All three arms see the same physical cues. These include the provisional
+channels' power and correlations with the corresponding current estimates
+and with Other. Use the original activity gates and interpolate the full
+coefficient bank over each hop.
+
+- `joint` reads the new offsets and current peer messages.
+- `local` reads the same audio with private hidden features.
+- `trailing` keeps peer messages. Its nine extra taps use past delays
+  of 3, 5, 6, 7, 10, 12, 24, 48 and 96 samples. The first nine stay fixed.
+
+The frozen training schedule includes 1,120 ordinary excerpts and
+1,120 interventions in four shards. Cache one preceding hop of all
+features and all eight signals. Verify the physical residual against
+the aligned input and the provisional residual against the next hop,
+including the zero flush at the endpoint. Run 2,240 updates per arm
+on the registered CUDA device and reproduce updates 2 and 1,121 after
+reloading their checkpoints. The last filter projections start at zero.
+
+```sh
+python -m stemgenrt.preview_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.preview_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.preview_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the private recordings and checkpoints specified by the plan. Check
+the release waveforms against the protected Drums study. On the four
+reused development panels, compare joint with the release and local.
+Compare joint with trailing separately to measure the effect of using
+the available audio at positive offsets. Keep transitions, individual
+stems, physical mutes and solos in the evaluation.
