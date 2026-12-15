@@ -129,3 +129,31 @@ timing and concurrency tests. Keep waits off the audio callback. Count
 missed simultaneous deck deadlines, include wake-up delays, and validate
 the actual mixer, driver and target hardware under sustained load before
 considering a release.
+
+## Paired Drums and Bass correction
+
+Export the joint filter and one trained contrast head together with
+`python -m stemgenrt.rhythm_contrast_export`. Supply the registered
+transfer plan, both checksums, the arm and a new graph destination.
+The export validates the earlier filter checkpoint and the selected
+transfer moving average. Keep the released graph unchanged.
+
+Use 16 FP32 state tensors per deck. The first 13 are the original
+specialist states. The next two hold prior sources and filter coefficients.
+The final 2 × 128 tensor holds the windowed contrast tail. Each call
+consumes one stereo block of 128 samples at 44.1 kHz. Drop the first
+output block, flush one zero block and crop to the requested length.
+Reset the whole state on seek. Do not carry another deck's history
+across a track change.
+
+The contrast readout reuses both existing transforms. Its inverse basis
+contains 128 rows and 256 columns. With both channels the inverse
+calculation costs 65,536 dense multiply-accumulates per hop. The full
+transfer adds 316,544 including this calculation. Counting the frozen
+adaptive filter gives 597,888 extra dense multiply-accumulates and
+1,496 additional state floats over the original specialists. This count
+excludes activation, indexing, normalization and scheduling costs.
+
+There is no additional lookahead. Processing two independent streams
+still requires a two-deck deadline measurement on the intended host.
+Keep this experimental graph outside the release manifest.
