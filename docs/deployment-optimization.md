@@ -570,3 +570,27 @@ multiply-accumulates per hop. The count omits the measurement and
 normalization of waveform statistics, pointwise operations and host
 scheduling. Evaluate playback, listening and timing on the intended
 device before considering any change to the release.
+
+## Export the amplitude modulation filters
+
+Export an experimental FP32 graph with `stemgenrt.modulation_remix_export`.
+Feed 128 stereo samples per call at 44.1 kHz. Drop the first delayed hop,
+flush a final zero hop and trim any final padding. All smoothing and time
+reversal use only the current emitted hop. The algorithmic latency remains
+256 samples.
+
+Keep each deck's 13 original separator state tensors and two additional
+tensors. The last four estimates and their four modulated signals occupy
+`[1,8,2,128]`. The previous filter coefficients occupy `[1,1,2,3,72]`.
+There are 2,480 additional FP32 values. The 72 inputs per stereo mode
+include the eight signals at delays of 0, 1, 2, 4, 8, 16, 32, 64 and 128
+samples. Use the first three outputs and compute Other by subtraction.
+Preserve all states for an exact cue restore with a matching graph and
+stream. Reset them on a new deck load.
+
+Each version adds 172,448 parameters and an estimated 360,832 dense
+multiply-accumulates per hop. Power measurements, moving averages,
+normalization, pointwise operations and host scheduling are excluded
+from that estimate. Multiplication can introduce new frequencies.
+Check for audible sidebands and verify callback timing on the intended
+device before any deployment change.
