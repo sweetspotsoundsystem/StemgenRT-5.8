@@ -84,13 +84,15 @@ References: [ONNX GRU](https://onnx.ai/onnx/operators/onnx__GRU.html),
 
 ## Parallel synthesis for joint mask models
 
-Five experimental joint exports support this layout. The first exchanges
+Six experimental joint exports support this layout. The first exchanges
 stereo mask estimates at each frequency. The second includes the current
 recurrent band description in those messages. The third compares phase
 and power across the existing short and long windows. The fourth uses frame
 activity checks with stereo masks trained on polarity changes. The fifth
 synthesizes each output channel from both input channels using a complex
-matrix at each frequency. All five use the same 13-state interface.
+matrix at each frequency. The sixth trains the fourth architecture on
+relative errors over combinations of stem faders. No gains are required
+during inference. All six use the same 13-state interface.
 Use a trusted FP32 export of the `joint` arm and the
 digest from its export record. Choose a new output directory.
 
