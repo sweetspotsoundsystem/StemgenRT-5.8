@@ -157,3 +157,21 @@ excludes activation, indexing, normalization and scheduling costs.
 There is no additional lookahead. Processing two independent streams
 still requires a two-deck deadline measurement on the intended host.
 Keep this experimental graph outside the release manifest.
+
+## Overlap remix
+
+The experimental overlap model keeps the original 13 state tensors,
+then a prior hop of eight stereo inputs and the previous coefficient
+bank. The extra tensors have shapes `[1,8,2,128]` and `[1,1,2,3,72]`,
+a total of 2,480 FP32 values per deck. Three difference signals reuse
+the existing spectral synthesis and the fourth extra input is the
+Drums waveform branch. Keep the previous block of original signals,
+including the differences. Never feed corrected audio back as history.
+
+The model adds 172,448 parameters and 360,832 dense multiply-accumulates
+per 128 samples. This count excludes pointwise operations, physical
+feature calculations and scheduling. The graph still uses 128 samples
+of alignment with one flush block, a 256-sample algorithmic latency at
+44.1 kHz. Save all 15 states and isolate them by deck. Reset on a seek
+or restore a matching cue. Keep the graph outside the release manifest
+pending playback, host and listening checks.

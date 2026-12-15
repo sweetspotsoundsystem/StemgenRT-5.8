@@ -3487,3 +3487,66 @@ filter change into six groups by input source and delay. It measures
 self, other foreground and residual inputs at zero or positive delays.
 It uses a separate rounding term to reconcile the contributions to the
 exact output. This analysis performs no fitting or selection.
+
+## Use disagreement inside the spectral overlap
+
+Each streaming specialist makes two spectral estimates of the same
+sample. Synthesis combines them into one signal. Two estimates that cancel
+can produce the same output as two silent ones. This experiment keeps a
+second signal for each specialist so that a small filter can distinguish
+these cases. All three released specialists stay frozen.
+
+### The signal retained from each overlap
+
+Let U be the new windowed contribution, V the stored contribution, D
+the normal overlap denominator and w the new analysis and synthesis
+window product divided by D. Keep both the original Y = (U + V) / D
+and the difference Z = 4 (U / D − w Y). If A and B denote separately
+normalized estimates with nonzero weights, Z equals 4 w (1 − w) (A − B).
+Compute Z directly from U, D, w and Y. This avoids division by either
+individual weight near a window endpoint. The factor on A − B is at most
+one. This bounds the window factor only.
+
+Use the same inverse transforms and tails as the original separator.
+Compute the Drums difference before adding its time-domain branch.
+Provide eight stereo signals to the filter, in order.
+
+1. The original Drums, Bass, Vocals and residual Other.
+2. The Drums time-domain branch by itself.
+3. The Drums, Bass and Vocals spectral differences.
+
+### Training and controls
+
+Use the adaptive stereo remix design above, with its original gate, taps,
+half-cosine interpolation and isolation loss. For each of the four extra
+signals append its log relative power and normalized correlations with
+its own original output and Other. This gives 36 physical features.
+The filter predicts a separate set of nine taps for each input,
+destination and stereo mode. Other is rebuilt from the physical mixture.
+
+- `joint` reads all signals and exchanges messages among specialists.
+- `local` retains the signals and uses private messages.
+- `collapsed` exchanges messages and keeps the isolated Drums waveform.
+  It replaces all three difference cues and the associated filter
+  coefficients with zeros. This isolates access to the differences.
+
+Use the same 1,120 ordinary excerpts, 1,120 interventions, four shards,
+order and 2,240 steps per arm as the adaptive filter study. Cache one
+extra hop of specialist features and all eight input waveforms. Rebuild
+and compare the cached feature digests on recovery. The last projections
+start at zero. Reload a saved state to replay steps 2 and 1,121.
+
+```sh
+python -m stemgenrt.overlap_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.overlap_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.overlap_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use a fresh registered plan, the bound GPU and the original private
+audio and checkpoint inputs. Check every released waveform against
+the prior protected Drums study. The primary comparison keeps the
+adaptive study's four-panel rule and its local control. Compare the
+joint and collapsed outputs separately to assess evidence from the
+overlap itself. The 213 artists and 106 pairs are development material.
+Evaluate playback timing and listen on the intended host separately.
