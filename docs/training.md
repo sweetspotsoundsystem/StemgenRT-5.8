@@ -3550,3 +3550,77 @@ adaptive study's four-panel rule and its local control. Compare the
 joint and collapsed outputs separately to assess evidence from the
 overlap itself. The 213 artists and 106 pairs are development material.
 Evaluate playback timing and listen on the intended host separately.
+
+## Condition the adaptive remix on short changes in source activity
+
+A sudden kick and sustained bass can have similar power during one hop.
+The activity remix measures changes in the original estimates over at
+most 32 hops, about 93 ms at 44.1 kHz. Its history belongs to one deck
+and clears on a discontinuity. It carries no track or instrument ID.
+
+For each of Drums, Bass, Vocals and residual Other, keep the six physical
+measurements used by the adaptive filter. These describe power, distance
+to the mix, correlation with it, stereo spread, changes between samples
+and peak level. At each of five scales covering 2, 4, 8, 16 and 32 emitted
+hops, subtract the average of the older half from the average of the
+newer half. Compute the averages with a balanced sum. The current
+24 measurements and 120 differences drive the original nine-tap,
+mid-side filter bank together with the specialist codes.
+
+- The joint arm uses both peer messages and short changes in activity.
+- The local arm uses private codes and the same changes in activity.
+  All four original waveforms remain available.
+- The instant control exchanges peer messages and zeros the difference
+  features. It has the same interfaces and parameter dimensions. The
+  34,560 weights connected to the zero columns cannot affect its outputs.
+
+### Fit and check the filters
+
+Keep the specialists frozen and use the adaptive filter loss, isolation
+floor, artist splits and order. Each arm sees the same 1,120 ordinary
+passages and 1,120 interventions, over four passes. Use 2,240 GPU updates
+per arm and verify recovery at updates 2 and 1,121. Cache 31 physical
+feature rows preceding the prior filter plus that filter's hop and the
+scored samples. Include the history in every regenerated shard digest.
+The zero-initialized final projections reproduce the release at startup.
+
+```sh
+python -m stemgenrt.activity_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.activity_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.activity_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use a fresh registered plan with the original bound recordings and GPU.
+The evaluation checks the release input and output fingerprints on
+5,110 cases and repeats 104. Compare the joint arm to the release and
+the local arm on all four development panels. The comparison to the
+instant arm measures the contribution of the extra features. Neither
+these checks nor the synthetic tests establish a listening gain.
+
+### Evaluate linked rhythm controls
+
+The independent `linked_faders` helper takes aligned original and
+filtered estimates of Drums, Bass and Vocals. Both sets must describe
+the same samples. It applies four linear gain curves to the physical dry
+signal and the three source contrasts relative to the Other gain. When
+all four gains match it returns the dry signal scaled by that gain.
+
+```python
+from stemgenrt import linked_faders
+
+gains = linked_faders.gestures(device=dry.device, dtype=dry.dtype)
+# dry is [2, 65536]. Each estimate is [3, 2, 65536].
+outputs = linked_faders.mixes(dry, original, filtered, gains)
+```
+
+Each entry is a stereo mix for every gesture. Compare the release and
+full filter to two nonlinear controls. In the narrow blend, let d, b
+and v denote the Drums, Bass and Vocals gains relative to Other. With
+r = (d+b)/2 and s = (d−b)/2, the filter weight is zero for r = 0 and
+max(0, 1−16(s²+v²)/r²)² otherwise. The gap control scales only the
+change to Drums plus Bass by the signed distance between their gain
+interval and that of Vocals and Other, using zero for overlap. Both
+controls retain the release when one fader moves from neutral. Evaluate
+the mixed signal as the faders move. Each method can change its output
+depending on the other faders.
