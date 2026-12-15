@@ -547,3 +547,26 @@ old instance only when neither thread can still access it. The queue
 does not manage thread lifetime, disk reads or model errors.
 Run `tests/test_file_deck_clock.py` with a C++17 compiler to check
 markers, endpoint padding, cache wrap and concurrent reads.
+
+## Export the streaming preview filters
+
+Use `stemgenrt.preview_remix_export` with the trained endpoint and a
+fresh output directory. Feed one stereo hop of 128 samples per call.
+The first emitted hop is a delayed prefix. Supply a final zero hop and
+trim partial files to their original length. The algorithmic latency
+remains 256 samples. Positive tap offsets use only data available in
+the current call, including the pending spectral contributions.
+No worker needs to read a future input block.
+
+Keep the 13 original state tensors and two more tensors per deck.
+The previous four completed stereo estimates occupy `[1,4,2,128]`.
+The previous mid and side filter bank occupies `[1,1,2,3,72]`.
+This adds 1,456 FP32 values. Save the entire state at a cue and restore
+it only for a matching graph, file and position. Never put a corrected
+output back into the separator.
+
+Each arm adds 172,448 parameters and an estimated 360,832 dense
+multiply-accumulates per hop. The count omits the measurement and
+normalization of waveform statistics, pointwise operations and host
+scheduling. Evaluate playback, listening and timing on the intended
+device before considering any change to the release.
