@@ -663,3 +663,25 @@ and the eight-input projection for 13,824. The total of 734,080
 excludes feature construction, normalization, pointwise operations,
 copies and host scheduling. Check actual callback times and listening
 quality on the deployment host before considering a release.
+
+## Export conditional stereo filters
+
+Use `stemgenrt.occupancy_remix_export` with the matching training plan
+and endpoint. Each FP32 call accepts 128 stereo samples at 44.1 kHz.
+Keep the 13 original states, the preceding eight stereo carriers of
+shape `[1,8,2,128]` and the last filter coefficients of shape
+`[1,1,2,3,72]` separate for every deck. Start with zero state. Discard
+the first returned block, flush one block with zeros and trim the tail
+to the exact input length. Algorithmic delay remains 256 samples.
+
+The three current condition predictions have no history of their own.
+They require only the specialist features and original signals
+available at the present call. No classifier labels or audio changes
+feed back into the specialists.
+
+Each arm adds 173,321 parameters and 2,480 state floats. The overlap
+bank costs 360,832 multiply-accumulates per hop. Add 864 for the
+prediction heads and 4,608 for 18 stereo products to get 366,304.
+This count excludes feature construction, pointwise operations,
+normalization, data movement and scheduling. Test actual callback time
+and audio quality on the target device before considering deployment.

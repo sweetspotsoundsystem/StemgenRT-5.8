@@ -4470,3 +4470,74 @@ For each test also save half the squared energy of the difference
 between Drums and Bass errors and half the energy of their sum.
 These two quantities must add to the two individual error energies.
 Keep this diagnostic separate from the primary four-stem screen.
+
+## Predict whether a stem is absent, mixed or dominant
+
+The occupancy model keeps the three original separators fixed. Each
+foreground predicts an adaptive stereo correction and three logits on
+the same emitted hop. Each readout receives its own recurrent code,
+two routed messages and physical features from the eight overlap
+signals. Use the existing nine delays with raised-cosine interpolation.
+Compute Other as the dry input minus the three corrected foregrounds.
+
+### Define the three labels during training
+
+For one stereo foreground let A be the mean square of its reference and
+B the mean square of the dry input minus that reference, both over a
+128-sample hop. If A + B is at most 1e-12, assign the mixed label.
+Otherwise set r = A / (A + B). Give absence a weight of
+max(0, 1 − r / 0.08)², dominance a weight of
+max(0, 1 − (1 − r) / 0.08)² and the remaining weight to mixed.
+The complement can include phase cancellation. The labels describe
+local power even in ordinary recordings and crossfades.
+
+Apply soft cross entropy to the interval starting at the first
+evaluated hop. The previous hop supplies the first filter history
+and receives no classification target. For each example add 0.10
+times the classification loss to the time and frequency loss. Keep
+the natural and intervention weights of 0.8 and 0.2.
+
+- `joint` uses the two peers’ messages and the occupancy labels.
+- `local` keeps the same messages private and uses the same labels.
+- `latent` uses the same peers and waveform operations as joint. Its
+  three logits learn only through the audio objective.
+
+### Use the probabilities during playback
+
+Let x denote the original estimate and y its filtered proposal. The
+three probabilities are the softmax of the current logits. The mixed
+path uses y. The other two paths use a reference c of zero for absence
+or the dry input for dominance. Compute all squared lengths below with
+the same edge weights w, tapering the outer eight samples of the hop.
+
+Scale y − c down to the length of x − c if longer. Floor squared
+lengths at 1e-18 before the division. Discount the endpoint probability
+by the smaller of 1 and twice the squared distance from x to the
+**opposite** endpoint divided by the sum of the two squared distances.
+Use a floor of 1e-18 in the denominator. Call the result q. This stops
+a mistaken label from pulling a silent estimate to the dry signal.
+Multiply the scaled difference by 1 − 0.5 max(0, 2q − 1)² and add c
+to get the branch output.
+
+Weight all three changes from x by the original probabilities. Multiply
+their sum by w and add x once. The conditional paths individually
+constrain distances to different references. The blend has no general
+guarantee on a solo or mute. Retain both checks on every artist panel.
+
+All filter and classifier output projections start at zero. The initial
+probabilities are equal and the trained paths initially reproduce the
+release. Train three arms for 2,240 updates each using four CUDA feature
+shards and identical input order. Verify exact checkpoint recovery at
+steps 2 and 1,121. Both fitting and music evaluation require CUDA.
+
+```sh
+python -m stemgenrt.occupancy_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.occupancy_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.occupancy_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Compare the final moving averages with the release on the four
+development panels. Measure the joint arm against the private and
+latent arms. Keep the solo, mute, transition and cue screens. Record
+the sum and difference energies of Drums and Bass errors separately.
