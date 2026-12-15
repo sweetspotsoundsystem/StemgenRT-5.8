@@ -4335,3 +4335,77 @@ For each test also save half the squared energy of the difference
 between Drums and Bass errors and half the energy of their sum.
 These two quantities must add to the two individual error energies.
 Keep this diagnostic separate from the primary four-stem screen.
+
+## Protect one physical control per foreground stem
+
+In `stemgenrt.selective_remix`, apply the eight-input overlap filter
+to the three frozen specialists. Keep each estimate close to one
+physical reference. For Drums and Bass that reference is zero, which
+tests removing each true source before separation. For Vocals it is
+the dry waveform, which tests a singer in isolation.
+
+These choices reflect the largest recurring control losses in the
+earlier overlap experiment. They allow different kinds of correction
+on ordinary mixes. Continue to measure the opposite interventions,
+the remaining outputs and Other. Those quantities have no guarantee
+under this design.
+
+### Bound a proposed correction
+
+For each 128-sample stereo hop, let a be an original foreground
+estimate and b its filtered proposal. Use a raised cosine that rises
+from zero at sample 0 to one at sample 8. Reflect it at the far
+edge. The resulting weights w are one between the two tapers.
+
+With c equal to the chosen reference, form the following quantities
+by summing over samples and both channels.
+
+    budget  = max(1e-18, sum w (a - c)^2)
+    request = max(1e-18, sum w (b - c)^2)
+    scale   = sqrt(budget / max(budget, request))
+    output  = a + w ((b - a) + (scale - 1) (b - c))
+
+Before the taper is applied, scaling around c restricts the weighted
+energy of the new error to the original budget. Convexity of the
+squared norm then bounds the energy of the error after tapering,
+apart from the small numerical floor and rounding. Check the actual
+FP32 hop after tapering. Keep the original hop of that stem if its
+error would rise by more than 0.02 dB. An exact zero must remain
+zero under that check. Always form Other by subtraction.
+
+### Compare the three models
+
+- `joint` uses the three selected bounds and shares neural features.
+- `local` uses the same bounds with private neural features.
+- `tapered` uses the joint features and the same edge window. It
+  applies the full proposal inside the window without projection.
+
+Start all three versions with zero correction. Use the same feature
+cache and training order as the overlap filters. Store one preceding
+hop for the original sources and preceding coefficients. Train through
+the deployed transformation, including the taper, with the adaptive
+filter objective and its isolation loss floor. Keep the original
+specialists frozen. Take 2,240 CUDA updates per arm across four shards.
+Check exact recovery at updates 2 and 1,121.
+
+```sh
+python -m stemgenrt.selective_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.selective_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.selective_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the registered private files and the four development panels.
+Retain individual sources, solos, mutes, hard cuts and crossfades.
+Check all reference outputs against the protected Drums evaluation.
+For each test also save half the squared energy of the difference
+between Drums and Bass errors and half the energy of their sum.
+These two quantities must add to the two individual error energies.
+Keep this diagnostic separate from the primary four-stem screen.
+
+On every evaluation input, check each selected radius in float64 on
+all emitted hops, including the warmup when present. The independent
+tolerance is 0.025 dB plus an absolute squared energy of 1e-30 at
+silence. Record the largest ratio for each protected stem. Other,
+the inverse control for each foreground stem and the full-mix error
+still enter the original screen.
