@@ -273,3 +273,65 @@ These counts omit elementwise operations, division, square roots, data
 movement and scheduling. Test the complete graph and all states at
 resets, cue changes and normal playback on the target host before use.
 The release defaults stay unchanged.
+
+## Stream the periodic remix
+
+Use the experimental `periodic_remix_export` graph for one stereo
+128-sample hop at 44.1 kHz. Keep all 16 state tensors separate for
+each deck. Preserve the original 256-sample signal delay and one
+flush hop. Reset the three extra states together with the released
+states when starting cold or seeking. A prepared cue can use only
+the exact saved history for that playback stream.
+
+The extra states hold the previous original hop, the previous
+filter coefficients and 152 averages per channel of each original
+estimate. They occupy 2,456 FP32 values. The forecast from past
+samples and the current hop's agreement check add no lookahead.
+
+The model adds 153,812 learned parameters. The joint and local
+models add 324,724 dense multiply-accumulates per hop, including
+the search and agreement dot products. The smoothed control adds
+334,964. The counts exclude data movement, elementwise operations,
+nonlinearities and scheduling. Verify audio, all states and deadlines
+on the target host. The default release stays unchanged.
+
+## Prepare successive hops from one file deck
+
+Use `file_remix_export` to export the original specialists or a fitted
+adaptive or periodic remix. This graph groups consecutive hops belonging
+to one deck. The recurrent layers still run in time order. Two decks need
+two independent sets of state and two audio queues. Keep the faders after
+the queues so their settings can change during playback.
+
+```sh
+python -m stemgenrt.file_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --hops 8 --destination "$GRAPH"
+```
+
+Use the corresponding adaptive or periodic training plan and final
+endpoint. Select `--arm release` to emit only the unchanged independent
+model from that checkpoint set. Supported group sizes are 1, 2, 4, 8, 16
+and 32 hops. Each group contains 128 times that many stereo samples.
+The graph has a separate experimental interface. Do not install it as a
+one-hop plugin replacement.
+
+1. Provide `audio_chunk` as FP32 with shape [1, 2, samples] and initialize
+   all states from the shapes in the graph metadata. Use zeros for a cold
+   start. Clear all state and pending audio on a seek unless a prepared cue
+   matches the exact playback history.
+2. Read `separated_chunk` with shape [1, 4, 2, samples]. Both remix graphs
+   also return `original_chunk` for the same samples. All following outputs
+   are the next states. Only the states are inputs to the next call.
+3. For a file of N samples, pad to the next whole group that can hold at
+   least N + 128 samples. Concatenate outputs in order, discard the first
+   128 samples once and keep the next N. Do this for both stem buffers.
+   Align the physical dry signal with the cropped outputs.
+4. Apply current gains as the audio is consumed. Allow time to compute the
+   whole group. Eight hops at 44.1 kHz span 23.22 ms. Grouping does not
+   change the separator's one-hop output alignment or permit a future
+   block to affect a preceding hop. A live input would have to wait for
+   the group to fill.
+
+The graph uses the ONNX GRU operator for several recurrent steps. Its
+rounding can differ from the one-hop implementation. Check all outputs,
+state, transitions, resets and device deadlines on the playback host.
