@@ -3908,3 +3908,89 @@ pairs. Repeat 104 measurements. Keep the registered comparisons to the
 release and to the local control. Report the comparison to the
 orthogonal control separately. These panels have guided development
 and cannot establish a gain on a new catalog.
+
+## Forecast a short continuation of each instrument
+
+A sustained bass note can repeat under a drum attack. This experiment
+asks whether the preceding waveform helps the separators recover the
+next 128 samples. Use 19 hops of the original estimates, about 55 ms,
+without extending the streaming delay. Store no track identifiers.
+Reset all history when switching decks or seeking to a new position.
+
+### Search for recent repetitions
+
+Keep the three released models fixed and form their physical residual
+Other. Average nonoverlapping groups of 16 samples in each channel of
+each source. For the next hop, retain 152 such averages per channel.
+Index them from −152 to −1. Use the 20 values at −40, −38, …, −2 in both
+channels as a single stereo query. Compare it with delayed copies at
+lags 16, 18, …, 112. These are 49 possible shifts between 256 and 1,792
+original samples. The lags need not be whole pitch periods.
+
+For two vectors v and w, define P(v) as the mean square and use
+
+    match(v, w) = 2 mean(v w) / (P(v) + P(w) + 1e−12).
+
+Apply softmax to 32 times each match over lags, separately for each
+source. For lag k take the ten averages from −k−1 through −k+8. Weight
+these continuations by their probabilities and sum. Linearly interpolate
+from the ten group centers at −8.5, 7.5, …, 135.5 samples to obtain the
+waveform p. The latest value used comes from group −8. Neither the lag
+search nor p reads any samples of the current estimate.
+
+### Check agreement on the current hop
+
+Let q be the probability-weighted mean match from the search, clipped
+to [0, 1]. Read the available original estimate x and aligned dry mix d.
+Use a separate factor for each source, shared by its two channels.
+
+    g = q² max(0, min(1, match(p, x)))
+        × min(1, 1.25 sqrt(P(x) / (P(p) + 1e−12)))
+
+A silent original estimate or nonpositive agreement sets g to zero.
+The RMS of gp is at most 1.25 times that of x. Also P(x − gp) ≤ P(x)
+since g P(p) ≤ 2 mean(xp) whenever g is positive. These limits apply
+to this input signal. They give no guarantee of an improvement over
+the original model on a true instrument.
+
+Use four extra features for each source. Supply q, match(p, x),
+(P(p) − P(x)) / (P(p) + P(x) + 1e−12) and match(p, d) to each
+recipient along with the original 24 physical features. Keep the
+nine-tap mid and side filters, gate and interpolation from the
+adaptive remix. Each recipient also predicts four gains from its
+hidden features. Apply 0.35 times tanh and mix the four extra stereo
+signals using these gains. Multiply by the destination's original
+activity gate and taper the first and last eight samples with a half
+cosine. Add the change to the filtered estimates. Form Other by
+subtraction. Nothing is fed back to the original models.
+
+### Test the role of the waveform
+
+- `joint` takes gp and two internal messages from the other specialists.
+- `local` takes the same signals and uses private neural features.
+- `smooth` retains the joint messages, forecast features and factor g.
+  Replace p in the added mixture with the current original estimate
+  averaged over the same groups of 16 and linearly interpolated, with
+  constant extension at the endpoints. Only the waveform input to the
+  added mixture changes.
+
+All final projections start at zero. Cache 19 compressed hops before
+the preceding filter hop and the full inputs to that filter. Use the
+adaptive remix seed, objective, optimizer and isolation floor. Each
+of four shards contains 280 original excerpts, 140 solos or mutes and
+140 transitions. Run four passes per shard with four inputs per step.
+Verify cache hashes and repeat steps 2 and 1,121 from saved state.
+Select each final exponential moving average after 2,240 updates.
+
+```sh
+python -m stemgenrt.periodic_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.periodic_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.periodic_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the registered GPU and plan for training and scoring. Verify all
+5,110 original inputs and repeat 104 measurements. Compare against
+the release and the private control across the same 213 development
+artists and 106 artist pairs. Report the difference from the smoothed
+control separately. These panels have guided earlier development.
