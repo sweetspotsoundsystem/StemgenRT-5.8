@@ -12,7 +12,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from . import adaptive_remix as bank, periodic_remix as periodic
+from . import adaptive_remix as bank, periodic_remix as periodic, spill_remix as spill
 from . import specialist_exchange_stream as ss
 from . import specialist_exchange_export as one
 from ._model.dsp import overlap_frames
@@ -43,8 +43,8 @@ class Original(nn.Module):
 def interface(model, count):
     if type(count) is not int or count not in SIZES:
         raise ValueError("Use a supported fixed number of consecutive hops")
-    if type(model) not in (Original, bank.StreamingRemix, periodic.StreamingRemix):
-        raise ValueError("Expected the original specialists, adaptive filters or periodic filters")
+    if type(model) not in (Original, bank.StreamingRemix, periodic.StreamingRemix, spill.StreamingRemix):
+        raise ValueError("Expected the original specialists, adaptive, periodic or spill filters")
     contract = one.interface(model, type(model))
     contract["input_shapes"][0][-1] = contract["output_shapes"][0][-1] = HOP*count
     if type(model) is not Original:
@@ -57,7 +57,10 @@ def architecture(model):
     if type(model) is Original:
         return dict(schema="independent-specialists", arm="release", hop=HOP,
                     algorithmic_latency_samples=256, lookahead_added_samples=0)
-    family = bank if type(model) is bank.StreamingRemix else periodic
+    families = (bank,periodic,spill)
+    family = next((x for x in families if type(model) is x.StreamingRemix),None)
+    if family is None:
+        raise ValueError("Unsupported file filter")
     return family.inspect_adapter(model.adapter, model.adapter.arm)
 
 
@@ -169,14 +172,15 @@ def export_fp32(model, count, destination):
 
 def load_fitted(plan_path, digest, endpoint_digest, arm):
     """Only load a saved endpoint from a supported experiment with a matching plan."""
-    from . import adaptive_remix_export, periodic_remix_export
+    from . import adaptive_remix_export, periodic_remix_export, spill_remix_export
     from .peer_readout_training import read
     plan = Path(plan_path)
     records = plan.resolve().parent/"records"
     if sha(plan)!=digest or sha(records/"endpoint.json")!=endpoint_digest:
         raise ValueError("Mismatched plan or endpoint")
     config = read(plan)
-    modules = {bank.SCHEMA:adaptive_remix_export,periodic.SCHEMA:periodic_remix_export}
+    modules = {bank.SCHEMA:adaptive_remix_export,periodic.SCHEMA:periodic_remix_export,
+               spill.SCHEMA:spill_remix_export}
     if config.get("schema") not in modules:
         raise ValueError("Unsupported source model")
     loader = modules[config["schema"]]

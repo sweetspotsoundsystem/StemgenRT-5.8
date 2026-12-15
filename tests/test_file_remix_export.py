@@ -19,7 +19,8 @@ def models():
             peer.eval().requires_grad_(False)
         out = {"release":file.Original(peers)}
         for module,kind,cls in [(file.bank,"filters",file.bank.AdaptiveRemix),
-                                (file.periodic,"periodic",file.periodic.PeriodicRemix)]:
+                                (file.periodic,"periodic",file.periodic.PeriodicRemix),
+                                (file.spill,"spill",file.spill.SpillRemix)]:
             for arm in module.ARMS:
                 adapter = cls(arm).eval().requires_grad_(False)
                 for layer in (*adapter.filters,*getattr(adapter,"mixers",())):
@@ -36,7 +37,8 @@ def test_reject_unlisted_or_noninteger_sizes(models,bad):
 
 @pytest.mark.parametrize("n",file.SIZES)
 @pytest.mark.parametrize("key",["release","filters-local","filters-joint","filters-open",
-                                 "periodic-local","periodic-joint","periodic-smooth"])
+                                 "periodic-local","periodic-joint","periodic-smooth",
+                                 "spill-local","spill-joint","spill-latent"])
 @torch.no_grad()
 def test_chunk_state_alignment_and_originals(n,key,models):
     model = models[key]
@@ -70,7 +72,8 @@ def test_chunk_state_alignment_and_originals(n,key,models):
 
 @pytest.mark.parametrize("key,n",[("release",1),("release",8),("release",32),
                                   ("filters-joint",4),("filters-local",8),("filters-open",16),
-                                  ("periodic-local",2),("periodic-joint",8),("periodic-smooth",32)])
+                                  ("periodic-local",2),("periodic-joint",8),("periodic-smooth",32),
+                                  ("spill-local",1),("spill-joint",8),("spill-latent",16)])
 @torch.no_grad()
 def test_onnx_complete_audio_and_restarts(key,n,models):
     ort = pytest.importorskip("onnxruntime")
