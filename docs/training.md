@@ -4767,3 +4767,77 @@ python -m stemgenrt.sideband_remix_training score --plan "$PLAN" --sha256 "$DIGE
 python -m stemgenrt.sideband_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
   --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
 ```
+
+## Share evidence across frequencies on a prepared file deck
+
+A kick and a sustained bass note can overlap at low frequencies while
+the kick's attack extends across the spectrum. This study tests whether
+letting each band read simultaneous evidence from distant bands improves
+the estimates. Use the centered 2,048-sample file model with its usual
+seven windows of local context, 512-sample stride and 128 bands. The new
+layer acts just before the twelve complex transfers for each band.
+
+Each of two attention heads uses six coordinates. Normalize each band's
+32 features by the square root of their mean square plus 0.0001. Project
+them into queries, keys and values. Divide the query-key dot products
+by the square root of six, then apply a softmax over sending bands. The
+output projection adds the two received vectors to the original features
+after concatenation. Each deck and frame gets a separate calculation.
+
+- `joint` can read all 128 bands with weights that depend on the music.
+- `local` keeps only the current band and up to four on each side in the
+  attention step. Both versions retain the same frequency convolutions
+  before attention, including the existing offsets of nine bands.
+- `fixed` can read all bands. Queries and keys come from a Fourier
+  encoding of band index with 16 sine and cosine pairs. The preferences
+  can change during training and stay the same across frames at playback.
+  Values still depend on the current music.
+
+All arms use the same 20,920 parameters and initialization. The final
+transfer starts at zero, so each model initially returns the original
+stems. The new layer adds no recurrent state or extra file preview.
+
+Reuse the centered file experiment's schedule, exclusions and objective.
+Each of the eight shards has 140 commercial, 70 MUSDB and 70 MoisesDB
+excerpts. Use all 2,240 training cuts from 198 recordings and 70 artists.
+Each includes 88,064 warmup samples, 65,536 scored samples and a 4,096
+sample tail. Cache 4,608 samples of preceding and 3,072 of following
+context around the scored interval. Only the central interval contributes
+to the loss.
+
+Each update pairs two original examples with a solo or mute and a
+transition involving a third artist. The ordinary loss assigns 20 percent
+to the difference between Drums and Bass. The other 80 percent uses
+waveform and compressed complex spectrum errors. Combine the ordinary
+and control terms in a four-to-one ratio. Run four passes per shard,
+4,480 updates per arm. Replay steps 2 and 1,121 with restored optimizer
+and random states. Verify the cached features, model and input hashes
+and use the registered CUDA device for fitting and music evaluation.
+
+```sh
+python -m stemgenrt.attention_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.attention_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.attention_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+For an additional fader check, measure squared stereo errors for
+Drums plus Vocals, Bass plus Vocals, the three foregrounds together,
+and Drums minus Bass plus Vocals. Together with the individual
+energies and the Drums and Bass sum and difference, these recover
+all entries of the three-by-three foreground error matrix. Use the
+last two moves to check the reconstruction. Each fixed fader mix has
+a three-element vector of gains relative to Other. Its error against
+an edit of the same dry input is the quadratic form on that vector.
+The smallest and largest generalized eigenvalues of the reduction
+against the release describe the weakest and strongest constant
+moves. This diagnostic does not select an endpoint or change the
+trained model.
