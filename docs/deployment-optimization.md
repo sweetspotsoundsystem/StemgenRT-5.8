@@ -685,3 +685,32 @@ prediction heads and 4,608 for 18 stereo products to get 366,304.
 This count excludes feature construction, pointwise operations,
 normalization, data movement and scheduling. Test actual callback time
 and audio quality on the target device before considering deployment.
+
+## Export stereo filters with temporal error limits
+
+Run `stemgenrt.credit_remix_export` with the matching plan and training
+endpoint. Advance a separate state for each deck. The interface accepts
+one stereo hop of 128 samples at 44.1 kHz. There are 16 state tensors.
+
+- Keep all 13 original states.
+- Carry the last eight stereo signals in `[1,8,2,128]` and the last
+  filter coefficients in `[1,1,2,3,72]`.
+- Carry the previous savings in `[1,16,3,2]`, oldest hop first.
+  The last axis is ordered as silence then dry input. The instantaneous
+  control writes this state but ignores past reductions when deciding
+  how far to move.
+
+Initialize every state to zero. Never transfer savings from one deck
+to another. Discard the first returned block and flush once with zeros
+at the end. Trim to the input length. The algorithmic delay remains
+256 samples. The extra state stores 2,576 floats. The 16-hop history
+covers about 46 ms of past audio.
+
+The overlap bank adds 172,448 parameters and 360,832 dense
+multiply-accumulates per hop. The temporal limits use 31 weighted
+inner products for the two-ball projection, one dry energy and 24
+endpoint energies. Counting each stereo product over 256 values adds
+14,336 operations for a total of 375,168 multiply-accumulates. These
+counts exclude pointwise operations, tapering, buffering, selection,
+storage and scheduling. Measure real callback times on the target
+hardware. Keep the original solo, mute and listening checks.

@@ -4541,3 +4541,88 @@ Compare the final moving averages with the release on the four
 development panels. Measure the joint arm against the private and
 latent arms. Keep the solo, mute, transition and cue screens. Record
 the sum and difference energies of Drums and Bass errors separately.
+
+## Share reductions in solo and mute error across time
+
+The credit experiment addresses a conflict between ordinary playback
+and two physical controls. For a foreground that is absent, its ideal
+output is zero. For an isolated foreground, its ideal output is the dry
+input. The same unknown input can contain several instruments. The
+model always computes distances to **both** endpoints.
+
+Use the frozen specialists, the eight carriers from the overlap model
+and the same interpolated mid and side filters. Each output bank starts
+at zero. Compute Other as the dry input minus the three foregrounds.
+Other has no individual bound. Retain its tests in the final decision.
+
+### Start with a correction that respects both limits
+
+Work on one 128-sample stereo hop per foreground. Let x denote the dry
+input, p the original estimate and q the filter proposal. Use a
+raised-cosine taper w over eight samples at both edges. Project q into
+the two balls centered on zero and x with radii given by the distances
+from p. Weight each squared sample by w for these distances.
+
+If projecting onto one ball satisfies the other limit, use that result.
+Otherwise the two spheres meet in the plane through p perpendicular
+to x. Keep the component of p along x and constrain the length of the
+perpendicular component of q to that of p. A floor of 1e-18 stabilizes
+division. Apply the taper to the resulting change and add it to p.
+Call this estimate z. Convexity of squared error means that a decrease
+under the weighted measure before tapering gives a decrease under
+the ordinary measure after tapering. Recheck both endpoint energies
+in FP32 and use p if either exceeds its limit by more than 0.005 dB.
+
+### Carry only measured reductions forward
+
+For one endpoint let E denote squared distance over the full hop.
+The saving s is max(0, E(p) − E(z)). The full request y is
+p + w(q − p). Its additional cost is max(0, E(y) − E(z)). Each
+endpoint of each foreground has a separate list of 16 prior savings.
+Silence in the input contributes no savings, including the delayed
+first output block.
+
+- `joint` uses the other specialists’ messages. The current allowance is
+  half the present saving plus half the mean of the 16 prior savings.
+- `local` keeps the messages private and uses the identical allowance.
+- `instant` uses the same messages as joint. Its allowance is just the
+  present saving. This tests the value of sharing across time.
+
+Move from z toward y by the largest fraction up to one that each
+allowance can pay for, using the smaller fraction across the two
+endpoints. Recheck that the result stays within E(z) plus the
+allowance and a second rounding tolerance of 0.005 dB relative to
+E(p). Keep z if this check fails.
+
+In exact arithmetic the increase above E(z) is at most the fraction
+times the cost by convexity. In a stream starting with empty state,
+every saving is distributed at most once through any prefix. This
+bounds the summed energy at both endpoints from the start. It allows
+a single later hop to exceed the original. A slice starting partway
+through a continuous stream may spend savings from outside the slice.
+The CUDA audit checks every prefix from the initial reset in float64
+with a total allowance of 0.025 dB for rounding. It separately checks
+each hop of the instantaneous control. Measured solo and mute scores
+on the actual evaluation interval remain part of the original screen.
+
+### Fit and recover
+
+Preserve 17 preceding emitted hops in the CUDA feature cache. One
+provides the first filter history and 16 supply the previous savings.
+Recompute these savings from the current coefficients at every
+optimizer step. All three arms have the same targets, intervention
+weights and optimizer schedule. Use 2,240 steps per arm across four
+shards and repeat the updates at steps 2 and 1,121 from checkpoints.
+Fitting and music scoring both require the registered CUDA device.
+
+```sh
+python -m stemgenrt.credit_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.credit_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.credit_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Compare the final moving averages with the release on the four
+development panels. Measure the joint arm against the private and
+instantaneous arms. Keep the solo, mute, transition and cue screens. Record
+the sum and difference energies of Drums and Bass errors separately.
