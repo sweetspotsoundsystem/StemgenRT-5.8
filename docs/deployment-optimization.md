@@ -810,3 +810,32 @@ weighted value sums even for the nearby control. It excludes softmax,
 normalization, transforms, feature construction, overlap and memory
 traffic. Verify actual timing with both decks, cues, controller input
 and audio hardware before using the graph in a set.
+
+## Bound foreground changes on a prepared file deck
+
+Export with `stemgenrt.guarded_remix_export`. Pass the aligned dry
+track and original four stereo estimates from the released separator
+to a single correction graph. Use the centered file model's five
+states, 3,072-sample alignment and zero padding. Each deck keeps its
+own 135,177 state values. Save all states together at a cue and restore
+them at the same track position. Clear both stages and pre-roll the
+new track when the old states no longer apply.
+
+One call takes 512, 1,024, 2,048 or 4,096 samples. The smallest group
+still requires 3,712 readable samples including release alignment.
+Finish the separation before applying the DJ's faders. Use the existing
+live path for unbuffered audio.
+
+The projection operates inside the graph on the final stereo samples.
+Keep the dry waveform and released estimates on the same sample clock
+with identical gain. Every 512-sample block uses its own pair of distance
+limits in the joint model. A change to one deck cannot finance a larger
+correction on the next deck.
+
+The dense layers and complex transfers cost an estimated 638,976
+multiply-accumulates per original 128-sample hop, or 4.82 percent of
+the release count. This measure excludes the distance calculations,
+projection, transforms, feature construction, overlap and memory traffic.
+The release estimate can itself be wrong. Check solos, mutes and fader
+positions by ear, then verify timing with two decks, cue jumps and the
+intended audio device before a set.
