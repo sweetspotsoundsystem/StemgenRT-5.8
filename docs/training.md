@@ -4933,3 +4933,95 @@ the single-limit model. Add 1e-24 to both energies for the ratio and
 allow 0.0051 dB for roundoff. Save each passage's largest ratio per arm
 and protected reference. These checks cover the three foregrounds across
 9,811,200 comparisons before counting replays.
+
+## Train for moving faders on a prepared file deck
+
+A fixed mix can hide a local error. If the separator improves the first
+half of a passage and loses just as much on the second half, an artist
+average can look unchanged. A DJ can expose only the second half.
+
+Use the same centered model with two foreground distance limits in
+each arm. The inner `GuardedRemix("joint")` always reads seven centered
+frames. The outer label chooses a training objective. All three arms
+have 19,384 trainable parameters. Start from identical weights and zero
+transfer. Keep the released specialists frozen.
+
+- `local` keeps the previous waveform, spectrum, Drums minus Bass and
+  physical intervention terms.
+- `static` adds a penalty for one setting of four gains shared by all
+  65,536 samples of the ordinary passage.
+- `joint` lets the worst setting change every 8,192 samples, about
+  186 ms at 44.1 kHz. Use one set of gains for both stereo channels.
+
+Use the original dry recording as the anchor for Other in both the
+reference remix and the model remix. Form a row for each of the three
+foreground errors. For each group compute the difference of two 3 by 3
+matrices of error inner products, candidate minus release. Divide by
+the dry energy of the entire passage, with a mean power floor of 1e-12.
+
+For four linear fader gains between zero and one, let t contain each
+foreground gain minus the Other gain. The extra normalized error is
+t transposed times the difference matrix times t. Equal gains give
+zero, so the maximum cannot be negative. A positive maximum spans the
+full gain range because scaling the differences scales the error
+quadratically. Complementing all four gains preserves the result.
+Enumerate the six choices of two gains at opposite ends, then check
+corners, concave edges and an interior maximum on each remaining
+square. A flat maximum extends to a boundary. Keep the gain selection
+out of the backward pass and differentiate the error at that setting.
+Choose zero if no positive increase exists.
+
+For the static arm maximize after adding the eight matrices. For the
+joint arm add the eight maxima. Call the result E. Add the mean of
+`0.06 * log1p((E / 0.01) ** 2)` to the ordinary loss. Leave the
+physical control loss unchanged. The ordinary term still receives
+80 percent of the total weight. The additional loss and its derivative
+are zero when the estimate equals the release.
+
+Use the same 2,240 ordinary excerpts from 198 recordings by 70 training
+artists. Keep the eight shards, four passes, exclusion intervals and
+two ordinary examples per step. Pair them with one physical solo or mute
+and a transition involving a third artist. Use the same 4,608 preceding
+and 3,072 following context samples around the scored crop. Take 4,480
+CUDA updates per arm, replay steps 2 and 1,121 from saved states and
+verify all cached inputs and sources before scoring.
+
+```sh
+python -m stemgenrt.moving_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.moving_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.moving_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+Compute the same whole-passage stereo error energies as the protected
+file experiment. On 426 ordinary passages and 424 transitions also save
+the three squared errors and three cross products per interval. Include
+direct energies of Drums plus Bass plus Vocals and Drums minus Bass
+plus Vocals as independent checks. Evaluate in double precision on CUDA.
+Count eight values for each of eight intervals and four outputs per
+passage, including the release. Check all 217,600 values and reconcile
+each set with the whole-passage measurements.
+
+Check each foreground's distance to both the input and silence on all
+128 complete blocks per scored input and all three candidate models.
+This gives 11,773,440 checks before replays. Retain the previous 0.0051
+dB tolerance. These checks cannot guarantee an improvement on an
+arbitrary remix. Use the interval diagnostics only for analysis.
+
+For an exploratory target, seek at least 25 percent less mean worst
+extra error than the original objective across 213 artists. Require
+the reduction on both unrestricted trajectories and a second test
+with gains 0, 0.5 and 1, allowing at most two faders to move by one
+level each per interval. Count the artists with excess above 1 percent
+of dry energy. Require that count to stay level or fall in both tests.
+Also retain at least 90 percent of the original objective's four-stem
+gain over the release on every panel. Compare with the fixed penalty
+separately. Keep the existing audio screen and timing review independent.

@@ -839,3 +839,26 @@ projection, transforms, feature construction, overlap and memory traffic.
 The release estimate can itself be wrong. Check solos, mutes and fader
 positions by ear, then verify timing with two decks, cue jumps and the
 intended audio device before a set.
+
+## Play the model trained with moving faders
+
+Export with `stemgenrt.moving_remix_export`. The graph takes aligned
+dry stereo audio, the released stereo stems and five state arrays. All
+three objectives export the same centered architecture. The search over
+gains runs during training. Playback needs no labels, fader trajectories
+or future control messages.
+
+Each deck maintains its own 135,177 state values. Preserve all five
+states together at cue points. Clear and pre-roll both stages when
+seeking without an exact snapshot. Use 512, 1,024, 2,048 or 4,096
+samples per call. The correction delays output by 3,072 samples and
+needs at least 3,712 readable samples including release alignment at
+the smallest group size. Keep both foreground limits active. Use zero
+padding for the file tail and mix the completed stems at the current
+fader gains. Keep the released path for unbuffered live input.
+
+Dense layers and complex transfer cost an estimated 638,976 extra
+multiply-accumulates per 128-sample hop. This excludes both distance
+checks, transforms, overlap-add, projection and memory traffic. A
+training objective cannot guarantee a processing deadline. Measure
+two-deck playback on the target host before use in a set.
