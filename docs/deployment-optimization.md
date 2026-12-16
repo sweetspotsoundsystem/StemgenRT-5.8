@@ -618,3 +618,25 @@ excludes grouping, nonlinearities, interpolation, memory movement
 and scheduling. Check for aliasing and audible noise from changes
 in the interpolation limits. Measure actual deadline behavior on
 the deployment device before considering a release change.
+
+## Export the selective overlap filters
+
+Use `stemgenrt.selective_remix_export` with the final checksummed
+endpoint and the matching arm. The FP32 graph consumes 128 stereo
+samples per call at 44.1 kHz. Discard the first delayed output block,
+flush a final zero block and trim to the file length. The 256-sample
+algorithmic latency stays unchanged.
+
+Keep the original 13 states plus the two overlap tensors with shapes
+`[1,8,2,128]` and `[1,1,2,3,72]`. Store all 15 states separately for
+each deck. Reset on an unrelated seek or restore a matching cue.
+Only the original eight waveforms can enter the next filter bank.
+
+The three versions each add 172,448 parameters and 2,480 state values.
+Count two weighted and two unweighted stereo products per protected
+foreground output. This gives 363,904 dense multiply-accumulates per
+hop for the guarded models and 360,832 for the taper control. This
+estimate excludes physical feature construction, other pointwise
+operations, memory copies and scheduling. Measure callback deadlines
+and listen to the returned signals on the target host before any
+release decision.
