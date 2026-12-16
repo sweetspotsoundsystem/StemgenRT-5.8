@@ -4841,3 +4841,95 @@ The smallest and largest generalized eigenvalues of the reduction
 against the release describe the weakest and strongest constant
 moves. This diagnostic does not select an endpoint or change the
 trained model.
+
+## Protect isolated sources on a prepared file deck
+
+The released foregrounds can include two estimates close to the input
+and a residual that cancels one copy. A decision based on how loud the
+other estimates are can mistake that for a full mix. Compare the
+synthesized foregrounds directly with the original stereo input after
+overlap-add, before the user moves any fader.
+
+Start with the 128-band file model and its 2,048-sample windows. For
+each 512-sample interval let x be the aligned input, p a released
+foreground and q the proposed replacement. Compute each distance over
+both channels. Weight the squared samples with a 16-sample sine-squared
+taper at both ends and unit weight in the interior.
+
+- `joint` uses three earlier and three later frames around the current
+  one. Project q into the intersection of two balls centered on silence
+  and x, with radii equal to the weighted distances of p to those points.
+- `local` uses the same constraints with six earlier frames and the
+  current frame. Both models receive stereo and phase information.
+- `solo` uses the centered context with only the ball around x. This
+  tests what the additional constraint on silence costs or contributes.
+
+If z is the projected replacement, return p + w(z − p) for taper w.
+The squared distance to either protected reference at each sample is
+convex. Its sum is therefore at most the sum for p plus the weighted
+change from p to z. The latter is nonpositive by construction. Verify
+the realized unweighted energy for each block and foreground. Revert
+that foreground to p if floating-point error exceeds 0.005 dB. This
+bounds distance to the stated references over whole aligned blocks.
+It makes no assumption about the correct instrument identity and gives
+no such guarantee for Other, arbitrary sub-blocks or a requested remix.
+Recompute Other by subtracting the three final foregrounds from x.
+
+All three models share the 19,384 parameters of the original file
+architecture. The zero transfer starts at the released estimates.
+Training and playback apply the same projection. Only playback uses
+the exported graph. No ground-truth stem or fader setting enters the
+projection.
+
+Reuse the centered file experiment's schedule, exclusions and objective.
+Each of the eight shards has 140 commercial, 70 MUSDB and 70 MoisesDB
+excerpts. Use all 2,240 training cuts from 198 recordings and 70 artists.
+Each includes 88,064 warmup samples, 65,536 scored samples and a 4,096
+sample tail. Cache 4,608 samples of preceding and 3,072 of following
+context around the scored interval. Only the central interval contributes
+to the loss.
+
+Each update pairs two original examples with a solo or mute and a
+transition involving a third artist. The ordinary loss assigns 20 percent
+to the difference between Drums and Bass. The other 80 percent uses
+waveform and compressed complex spectrum errors. Combine the ordinary
+and control terms in a four-to-one ratio. Run four passes per shard,
+4,480 updates per arm. Replay steps 2 and 1,121 with restored optimizer
+and random states. Verify the cached features, model and input hashes
+and use the registered CUDA device for fitting and music evaluation.
+
+```sh
+python -m stemgenrt.guarded_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.guarded_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.guarded_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+For an additional fader check, measure squared stereo errors for
+Drums plus Vocals, Bass plus Vocals, the three foregrounds together,
+and Drums minus Bass plus Vocals. Together with the individual
+energies and the Drums and Bass sum and difference, these recover
+all entries of the three-by-three foreground error matrix. Use the
+last two moves to check the reconstruction. Each fixed fader mix has
+a three-element vector of gains relative to Other. Its error against
+an edit of the same dry input is the quadratic form on that vector.
+The smallest and largest generalized eigenvalues of the reduction
+against the release describe the weakest and strongest constant
+moves. This diagnostic does not select an endpoint or change the
+trained model.
+
+Independently check the final stereo output in double precision. Each
+physical input contributes 128 complete scored blocks. Measure distances
+to the input and silence for the two main models, and to the input for
+the single-limit model. Add 1e-24 to both energies for the ratio and
+allow 0.0051 dB for roundoff. Save each passage's largest ratio per arm
+and protected reference. These checks cover the three foregrounds across
+9,811,200 comparisons before counting replays.
