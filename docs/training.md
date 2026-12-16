@@ -4409,3 +4409,64 @@ tolerance is 0.025 dB plus an absolute squared energy of 1e-30 at
 silence. Record the largest ratio for each protected stem. Other,
 the inverse control for each foreground stem and the full-mix error
 still enter the original screen.
+
+## Learn short waveform corrections inside a streaming hop
+
+In `stemgenrt.atom_remix`, combine two paths after the three frozen
+specialists produce an output hop. The first path is the original
+nine-delay overlap filter. The second path learns to redistribute
+waveform components inside the hop. Recompute Other by subtracting
+the three updated foreground estimates from the dry input.
+
+### Analyze and synthesize the current block
+
+Use eight stereo signals per hop. These are the four original
+estimates, the Drums waveform branch and the three weighted differences
+between overlapping spectral estimates. Zero-pad each edge by 16
+samples inside the transform. Analyze nine 32-sample windows, spaced
+16 samples apart. The sine window has squared weights that add to
+one on each pair of overlapping halves.
+
+Initialize a 32 by 32 matrix with an orthonormal type II discrete
+cosine transform. Normalize each learned row by its length, flooring
+its squared norm at 1e-10. Each analysis produces 32 signed projections
+per window, input and channel. The local features are eight stereo log
+energies relative to the mean energy of the four original estimates
+and four alignments with their sum.
+
+Combine a learned projection of those features with one set of
+coefficients per hop from each specialist. Bound each signed weight
+by 0.20 before applying the existing activity gate. Use the same
+weights for each ear. Apply the synthesis matrix and the sine window,
+sum the two contributions at each sample and taper the outer eight
+samples. This path starts at zero. The learned rows need not remain
+orthogonal because they only contribute an additive correction.
+
+### Compare learned and fixed transforms
+
+- `joint` learns the transform, ties analysis to synthesis and uses
+  hidden messages from all three specialists.
+- `local` uses the same carriers and transform with private features.
+- `cosine` gets the joint messages and learns the same synthesis
+  matrix. Its analyzer stays fixed at the original cosine transform.
+
+Use the overlap filter cache, training order and control loss floor.
+Each batch contains two ordinary excerpts, an isolated or muted example
+and a transition. Run all three arms from matching initial values.
+Take 2,240 CUDA updates per arm across four shards. Verify exact recovery
+at steps 2 and 1,121. Both training and music evaluation require CUDA.
+
+```sh
+python -m stemgenrt.atom_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.atom_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.atom_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the registered private files and the four development panels.
+Retain individual sources, solos, mutes, hard cuts and crossfades.
+Check all reference outputs against the protected Drums evaluation.
+For each test also save half the squared energy of the difference
+between Drums and Bass errors and half the energy of their sum.
+These two quantities must add to the two individual error energies.
+Keep this diagnostic separate from the primary four-stem screen.
