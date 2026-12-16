@@ -862,3 +862,23 @@ multiply-accumulates per 128-sample hop. This excludes both distance
 checks, transforms, overlap-add, projection and memory traffic. A
 training objective cannot guarantee a processing deadline. Measure
 two-deck playback on the target host before use in a set.
+
+## Play the centered model with a variable energy limit
+
+Use `stemgenrt.lifted_remix_export` and select `joint` for the adaptive
+limit. Supply the aligned dry input and original stereo estimates.
+The graph computes the allowance on each completed 512-sample block.
+The input and the original foregrounds share the 3,072-sample delay.
+The correction reads no extra history or preview for the allowance.
+
+Keep the five state arrays and 135,177 values separate per deck.
+Preserve them together at cue points or clear and pre-roll both stages
+at a seek. Feed 512, 1,024, 2,048 or 4,096 samples per call. Zero-pad
+at the file end. The smallest group still requires at least 3,712
+readable samples including release alignment. Apply current fader
+gains after correction. Keep the released path for unbuffered input.
+
+The extra 638,976 dense and complex multiply-accumulates per 128-sample
+hop exclude transforms, overlap-add, energy reductions, conditional
+projection and memory access. Measure sustained two-deck playback on
+the target host. The file experiment grants no deployment approval.
