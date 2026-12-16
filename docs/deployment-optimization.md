@@ -786,3 +786,27 @@ includes the temporal basis and phase rotation. Measure actual cost
 with the transforms, nonlinear features, buffering and host included.
 The shortest group still requires 3,712 readable samples including
 release alignment. Use the existing live separator for incoming audio.
+
+## Use the frequency attention graph for a prepared file
+
+Export with `stemgenrt.attention_remix_export`. Pass the aligned dry
+track and original four stereo estimates from the released separator
+to a single correction graph. Use the centered file model's five
+states, 3,072-sample alignment and zero padding. Each deck keeps its
+own 135,177 state values. Save all states together at a cue and restore
+them at the same track position. Clear both stages and pre-roll the
+new track when the old states no longer apply.
+
+One call takes 512, 1,024, 2,048 or 4,096 samples. The smallest group
+still requires 3,712 readable samples including release alignment.
+Finish the separation before applying the DJ's faders. Use the existing
+live path for unbuffered audio.
+
+The two heads add 1,536 projection weights and an estimated 147,456
+multiply-accumulates per original 128-sample hop. Total estimated cost
+for the correction is 786,432 per hop, or 5.93 percent of the released
+models' dense count. This estimate includes all attention scores and
+weighted value sums even for the nearby control. It excludes softmax,
+normalization, transforms, feature construction, overlap and memory
+traffic. Verify actual timing with both decks, cues, controller input
+and audio hardware before using the graph in a set.
