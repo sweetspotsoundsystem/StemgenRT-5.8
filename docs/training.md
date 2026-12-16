@@ -5025,3 +5025,98 @@ of dry energy. Require that count to stay level or fall in both tests.
 Also retain at least 90 percent of the original objective's four-stem
 gain over the release on every panel. Compare with the fixed penalty
 separately. Keep the existing audio screen and timing review independent.
+
+## Train the centered model with a variable foreground energy limit
+
+A stem can improve when the correction restores energy in a kick
+or bass note. The fixed limit on distance to silence forbids this
+on every block. Test a measurable condition for raising the limit.
+Keep the distance to the dry recording protected throughout.
+
+Run the same centered 128-band model in three arms. For each completed
+512-sample block let x be the stereo input and p a released foreground.
+Use the same squared norm for both channels together. The allowance
+is a fraction of the energy in p.
+
+- `local` keeps the exact two limits of `GuardedRemix("joint")`.
+  The name identifies the comparator. All three arms use the same
+  centered seven frames.
+- `uniform` permits up to twice the released foreground energy, about
+  3.01 dB above it. Zero stays zero.
+- `joint` varies the extra fraction between zero and one. Divide the
+  smaller of the power in p and the power removed by subtracting p
+  from x by the power in x. Here power means summed squared samples.
+  Floor the denominator at 1e-18. Map this evidence linearly from
+  1/16 through 1/4 onto the unit interval and clamp it there. For the
+  resulting t, use the extra fraction `t² (3 − 2t)`.
+
+This requires both energy in the estimate and a reduction in input
+energy when that estimate is removed. A phase cancellation or a quiet
+copy of a loud signal can fail one of these tests. A false positive
+can still pass both tests. Check the physical solos and mutes.
+
+Use the original 16-sample edge taper as the weight in the two squared
+distances. Project the proposal onto the intersection of the two
+allowed balls. When neither individual projection is feasible, project
+onto the common circle. Increasing the squared radius about silence
+by E moves the circle center toward x by `E x / (2 ||x||²)` in the
+weighted geometry. Interpolate from p with the taper and verify both
+unweighted limits. Fall back to p if the result exceeds the 0.005 dB
+roundoff allowance. Form Other from the same input and the three
+completed foregrounds.
+
+Use the waveform, spectrum, Drums minus Bass and physical intervention
+losses from the original protected model. Keep all three objectives
+identical to isolate the effect of this limit. The released models
+stay frozen. The transfer starts at zero with 19,384 trainable
+parameters. No fader trajectories or identity labels enter the model.
+
+Use the same 2,240 ordinary excerpts from 198 recordings by 70 training
+artists. Keep the eight shards, four passes, exclusion intervals and
+two ordinary examples per step. Pair them with one physical solo or mute
+and a transition involving a third artist. Use the same 4,608 preceding
+and 3,072 following context samples around the scored crop. Take 4,480
+CUDA updates per arm, replay steps 2 and 1,121 from saved states and
+verify all cached inputs and sources before scoring.
+
+```sh
+python -m stemgenrt.lifted_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.lifted_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.lifted_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+Compute the same whole-passage stereo error energies as the protected
+file experiment. On 426 ordinary passages and 424 transitions also save
+the three squared errors and three cross products per interval. Include
+direct energies of Drums plus Bass plus Vocals and Drums minus Bass
+plus Vocals as independent checks. Evaluate in double precision on CUDA.
+Count eight values for each of eight intervals and four outputs per
+passage, including the release. Check all 217,600 values and reconcile
+each set with the whole-passage measurements.
+
+Independently reconstruct both limits from the release and dry audio
+in double precision. Check every scored stereo foreground on 128
+blocks per input. Add 1e-24 to each energy in a ratio. Allow 0.0051 dB
+over the permitted value on each of 11,773,440 comparisons before
+replays. Count how often the adaptive allowance opens or reaches full
+size. Count how often either relaxed arm grows beyond the original
+limit plus the same roundoff margin and how often the uniform arm
+does so when the adaptive allowance would be closed. These counts
+cover 1,962,240 foreground blocks.
+
+For a separate exploratory target, seek a four-source improvement of
+at least 0.20 dB over the strict comparator on each commercial panel
+and no drop on either studio panel. Require all physical solo and mute
+checks to pass. Across all 213 artists, allow at most five whose worst
+fixed fader move adds error greater than one percent of dry energy
+relative to the release. Keep the existing file screen, confidence
+intervals and moving-fader diagnostics separate.
