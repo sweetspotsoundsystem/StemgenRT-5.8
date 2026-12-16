@@ -763,3 +763,26 @@ The shortest group needs about 84.2 ms of input and the largest
 needs about 188.7 ms for a full group. A host also needs time for
 computation, scheduling and any output queue. The original live
 separator remains unchanged.
+
+## Prepare the low-frequency correction on a file deck
+
+The graph from `stemgenrt.sideband_remix_export` consumes the released
+estimates and aligned dry track directly. Use the same four group sizes,
+3,072-sample correction alignment and end padding as the prepared-file
+graph above. Select one correction graph per deck. The low-frequency
+version already includes the common 128-band transfer.
+
+Preserve all six FP32 histories for each deck. The additional
+`low_history` holds 19 frames for ten complex bins, four estimates and
+two channels. Its shape is `[1,19,10,4,2,2]`, with real and imaginary
+components last. The six correction histories total 138,217 floats.
+Keep them synchronized with the 13 release histories. After seeking,
+load all histories for that position together or reset and pre-roll.
+Do not transfer a history between tracks.
+
+The model adds 22,512 parameters and an estimated 785,056 dense and
+projection multiply-accumulates per 128-sample release hop. This
+includes the temporal basis and phase rotation. Measure actual cost
+with the transforms, nonlinear features, buffering and host included.
+The shortest group still requires 3,712 readable samples including
+release alignment. Use the existing live separator for incoming audio.

@@ -4697,3 +4697,73 @@ The smallest and largest generalized eigenvalues of the reduction
 against the release describe the weakest and strongest constant
 moves. This diagnostic does not select an endpoint or change the
 trained model.
+
+## Track low notes across overlapping windows on file decks
+
+A shared correction can improve the Drums and Bass sum while the two
+individual faders still sound wrong. The sideband experiment adds a
+second correction specifically for their difference. Its contribution
+is equal and opposite in the two outputs. It leaves Vocals alone. The
+128-band correction is still free to change all three foregrounds.
+The combined model trains both paths from zero output weights.
+
+### Analyze the lowest positive frequencies
+
+For each of the first ten positive bins of the 2,048-point spectrum,
+retain 19 previous complex values per instrument and channel. The
+analysis hop is 512 samples. Estimate the phase change over 16 hops
+from the sum of four complex products of current and delayed spectra,
+pooling all four sources and both channels in the same bin. Add one
+percent of the mean paired energy and a small positive floor to the
+real part to stabilize the angle near silence.
+
+A 16-frame transform divides the 86.13 Hz frame rate into intervals of
+5.38 Hz. Express the angle in turns and subtract its corresponding phase
+ramp from the frames before this transform. In each transform, time zero
+is three frames before the latest input. With this origin, summing all
+16 complex values restores the original coefficient at time zero. The
+network gets the shifted frequency as a sine and cosine pair. Neighbors
+wrap around the grid so changing the phase by a full turn only relabels
+the slots.
+
+- The primary model (`joint`) uses the estimated phase change.
+- The matched control (`local`) fixes the shift to zero.
+- The shorter model (`short`) tracks the same shift as the primary
+  model. Its transform includes only the target frame and three on
+  either side. Zeroes occupy the nine remaining positions.
+
+Each slot combines source energy, stereo width, Drums and Bass phase,
+frequency and the central features of the shared correction. Learn
+four complex weights, shared across stereo channels. Bound each real
+and imaginary component to 0.35 in magnitude. Scale their combined
+output down when a foreground is absent or isolated or the current
+bin is weak relative to its history. Add the result to the Drums
+spectrum and subtract it from the Bass spectrum. The ordinary
+overlap and dry residual calculations follow.
+
+### Matched optimization and comparison
+
+Reuse the 2,240 ordinary addresses, their controls and their ordering
+from the preceding prepared-file study. Each step has two natural
+excerpts, one solo or mute and one cut or fade. Cache an extra 9,728
+samples before the scored interval and 3,072 after it. Check the crop
+against a full uninterrupted pass. Keep the 20 percent weight on the
+Drums minus Bass term within the ordinary music objective and the
+four-to-one weighting of ordinary and control losses.
+
+Use the same initialization for all arms, 4,480 updates each and
+recovery replays at steps 2 and 1,121. Only the registered CUDA device
+can train or score music. Compare all three moving averages with the
+release on the same 5,110 inputs. Use the full file screen including
+the 0.20 dB gain over release, 0.05 dB gain over the fixed grid,
+per-stem, solo, mute and transition requirements. Preserve the six
+additional fader error measurements for the three-foreground analysis.
+Report the Drums minus Bass change against both controls and the
+earlier file model. The two extra comparisons are descriptive.
+
+```sh
+python -m stemgenrt.sideband_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.sideband_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.sideband_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
