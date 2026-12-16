@@ -4626,3 +4626,74 @@ Compare the final moving averages with the release on the four
 development panels. Measure the joint arm against the private and
 instantaneous arms. Keep the solo, mute, transition and cue screens. Record
 the sum and difference energies of Drums and Bass errors separately.
+
+## Train a bounded spectral correction for file decks
+
+This experiment uses a track the host can already read ahead. The
+release supplies its usual four stereo estimates. A separate model
+corrects them before the DJ moves the faders. Keep the existing live
+input path for audio arriving in real time.
+
+Compare three 19,384-parameter models initialized with a zero transfer.
+All use 2,048-sample Hann windows spaced 512 samples apart. For each
+frequency band the model learns twelve complex coefficients shared by
+the left and right channels. They move sound from all four estimates
+into Drums, Bass and Vocals. Recompute Other by subtracting the three
+foregrounds from the aligned dry signal. Per-frame energy attenuates
+moves into a quiet foreground and changes to a nearly isolated one.
+
+- The centered model (`joint`) reads the current analysis frame and
+  three frames on each side.
+- The trailing control (`local`) reads the current frame and the six
+  preceding frames. The overlap itself still needs file preview.
+- The level control (`levels`) uses the centered frames. It hides stereo
+  width and relative phase from the coefficient network. The transfer
+  still uses complex spectra.
+
+The address generator excludes the previous exchange and mask schedules
+as well as the earlier reserved ranges. Use 2,240 new passages from
+198 recordings by 70 artists. Each of eight shards contains 140
+commercial, 70 MUSDB and 70 MoisesDB passages. A passage includes
+88,064 warmup samples, 65,536 supervised samples and 4,096 samples of
+reserved tail. Cache the aligned frozen estimates with 4,608 samples
+before and 3,072 after the scored interval. No tail labels enter the
+loss. Each optimizer step uses two ordinary excerpts, one stem solo or
+mute, and one hard cut or equal-power fade with a distinct third artist.
+
+Use four passes through each shard, 4,480 updates per arm and the same
+initialization for all arms. Dedicate 20 percent of the ordinary audio
+objective to the squared error of the Drums minus Bass signal. Keep the
+waveform and compressed complex spectrum terms for the other 80 percent.
+The control loss keeps the tighter time-domain floor for the isolated
+or muted example. Combine ordinary and control losses in a four-to-one
+ratio. Replay steps 2 and 1,121 from saved optimizer states. Verify
+input, source, parent and replay hashes before comparing final moving
+averages. Fitting and music scoring require the registered CUDA device.
+
+```sh
+python -m stemgenrt.window_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.window_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.window_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+For an additional fader check, measure squared stereo errors for
+Drums plus Vocals, Bass plus Vocals, the three foregrounds together,
+and Drums minus Bass plus Vocals. Together with the individual
+energies and the Drums and Bass sum and difference, these recover
+all entries of the three-by-three foreground error matrix. Use the
+last two moves to check the reconstruction. Each fixed fader mix has
+a three-element vector of gains relative to Other. Its error against
+an edit of the same dry input is the quadratic form on that vector.
+The smallest and largest generalized eigenvalues of the reduction
+against the release describe the weakest and strongest constant
+moves. This diagnostic does not select an endpoint or change the
+trained model.

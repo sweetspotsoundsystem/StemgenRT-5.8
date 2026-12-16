@@ -714,3 +714,52 @@ endpoint energies. Counting each stereo product over 256 values adds
 counts exclude pointwise operations, tapering, buffering, selection,
 storage and scheduling. Measure real callback times on the target
 hardware. Keep the original solo, mute and listening checks.
+
+## Apply complex corrections to completed file stems
+
+Run `stemgenrt.window_remix_export` on the separate file model using the
+matching training plan and endpoint. The graph runs after the frozen
+release separator on a locally readable deck. Use a separate history per
+deck. The audio callback may apply faders to the prepared stems.
+
+1. Advance the original three models with their 13 states. Drop the
+   first 128 samples and flush with one final zero hop. Pair every
+   group of completed estimates with the exact dry samples at the same
+   position. The graph expects dry audio shaped `[1,2,N]` and estimates
+   shaped `[1,4,2,N]` in Drums, Bass, Vocals, Other order.
+2. Set `N` to 512 times the exported number of windows, one of 1, 2,
+   4 or 8. Initialize all five histories to zero on first use. Advance
+   them in graph order, including across partial groups padded at the
+   end of a file.
+3. Discard 3,072 initial samples from the correction output. Supply
+   at least that many zeros across **both** inputs to finish the file,
+   rounding up to a complete group. Return exactly the track length.
+   On seek, restore histories for that position or reset and pre-roll
+   both stages together. Keep the release and correction states aligned.
+
+The extra histories hold six groups of dry and separated audio, three
+complex spectra, nine feature frames, three attenuation vectors and
+the pending overlap contributions. They total 135,177 FP32 values.
+The grouped transform uses 128 frequency bands. Their widths are
+1, 3, 8 and 20 bins in runs of 32. Nyquist receives no correction.
+The 19,384 learned parameters use an estimated 638,976 dense and complex
+projection multiply-accumulates per original 128-sample hop. This count
+excludes transforms, nonlinear functions, feature construction, overlap,
+memory transfers and host scheduling.
+
+The first 3,072 output samples fall across group boundaries. With a
+single fixed group size, these are the dry input requirements at
+44.1 kHz, including the release hop. The full group column counts
+the first N usable samples buffered across calls.
+
+| N | Input until first usable sample | First usable output count | Input until full group |
+| ---: | ---: | ---: | ---: |
+| 512 | 3,712 | 512 | 3,712 |
+| 1,024 | 4,224 | 1,024 | 4,224 |
+| 2,048 | 4,224 | 1,024 | 6,272 |
+| 4,096 | 4,224 | 1,024 | 8,320 |
+
+The shortest group needs about 84.2 ms of input and the largest
+needs about 188.7 ms for a full group. A host also needs time for
+computation, scheduling and any output queue. The original live
+separator remains unchanged.
