@@ -5586,3 +5586,69 @@ intervals and physical controls as in the live hop study. Compare
 Joint against the release and Local. Report the effect of the extra
 history separately against Shallow. Quality and playback deadlines
 must both be checked before any change to deployment.
+
+## Condition live transfer on existing worker states
+
+The three frozen separators already return their last GRU outputs on
+every call. Use these signals to adjust how the short spectral model
+redistributes sound. The audio, optimizer schedule, targets, controls
+and power rules match the live hop experiment. The model never needs a
+later call or a prepared track.
+
+### Reuse the recurrent outputs
+
+Read the final layer of global states 2, 7 and 11 in Drums, Bass and
+Vocals order. Concatenate their 192, 160 and 192 values. Feed both
+the current vector and its difference from the preceding vector to a
+32-unit layer with SiLU, followed by 96 bounded outputs. On the first
+call, use the worker's initial state for the preceding vector. The
+analysis shares the worker computation. Each deck keeps its own state.
+
+For each of the 24 channels apply a gain of one plus tanh and an offset
+of half tanh to all 32 frequency bands. Apply one pair of vectors before
+the first neighbor operation and a second pair just after temporal
+mixing. The existing frequency and time layers, the 512-point analysis,
+the partial decoder terms and the six preceding feature frames stay in
+place. The network has 49,296 parameters and a budget of 420,352 dense
+multiply-adds per hop, including the two modulations and the complex
+transfer. Measure transform, activation and scheduling costs separately.
+
+* **Local** uses the worker states. Enforce the two strict distance
+  limits for every foreground, to silence and to the dry signal.
+* **Joint** keeps the dry limit. Allow up to twice the original
+  foreground power on each stereo hop.
+* **Blind** uses Joint's distances. Set both modulations to identity.
+  Its spectral path matches the shorter model for the same weights.
+
+All three start from the same weights. Apply the power checks again on
+the tapered waveform and revert the affected hop on failure. Measure
+the difference between Joint and Blind on the same artists to isolate
+the effect of the worker states. Compare Joint against Local and the
+release using the existing four-panel quality rules.
+
+### Train and replay
+
+After the common warmup, keep eight preceding output hops. The first
+two supply spectral history and the next six rebuild the temporal
+history with current weights. For each aligned estimate cache its
+worker outputs. The preceding vector for the first rebuilt feature
+comes from the second history hop. No target enters this calculation.
+
+Use the registered CUDA device for all optimizer updates and replays.
+Retain the latest completed checkpoint on interruption and recheck the
+plan, all sources, inputs and device before an authorized resume.
+There are 1,120 ordinary inputs paired with 280 solos, 280 mutes, 280
+cuts and 280 fades. Retain the moving-fader penalty for ordinary music,
+2,240 updates per arm and exact replay at steps 2 and 1,121.
+
+```sh
+python -m stemgenrt.worker_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.worker_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.worker_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+The default deployment graph emits the live alignment directly.
+Training and waveform audits keep the original synthesis alignment
+internally. Compare the same physical samples after trimming 127
+samples from the live path or 128 from the internal reference.

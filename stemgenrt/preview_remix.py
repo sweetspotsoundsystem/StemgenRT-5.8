@@ -176,8 +176,9 @@ def sample_halves(child,frames,previous,*,export=False):
     return signal[:,0],ahead[:,0],tail
 
 
-def original(peers,x,states,*,export=False):
-    bands,spectrum,wave,later = stream.analyze(peers,x,states,export=export)
+def original(peers,x,states,*,export=False,return_memory=False):
+    bands,spectrum,wave,later,*memory = stream.analyze(
+        peers,x,states,export=export,return_memory=return_memory)
     outputs,details,tails = [],[],[]
     for i,(key,slot) in enumerate(zip(SOURCES,(3,8,12),strict=True)):
         child = peers[key]
@@ -195,7 +196,7 @@ def original(peers,x,states,*,export=False):
     next_states = (*later[:3],tails[0],*later[4:8],tails[1],*later[9:12],tails[2])
     dry = states[0][...,-H:] if export else torch.cat((states[0][...,-H:],x),-1)[...,:x.size(-1)]
     bank = torch.cat((stream.combine(dry,outputs),stream.combine(x,details)),dim=1)
-    return bands,dry,bank,next_states
+    return bands,dry,bank,next_states,*memory
 
 
 def mix(adapter,bands,dry,base,past,previous):

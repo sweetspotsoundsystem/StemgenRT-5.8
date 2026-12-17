@@ -125,19 +125,26 @@ class HopRemix(nn.Module):
             raise ValueError("Expected a positive stream count")
         return tuple(self.window.new_zeros(batch,*s) for s in SHAPES)
 
-    def weights(self,features,past):
+    def weights(self,features,past,*,modulation=None):
         first,near,temporal,merge,wide,out = self.layers
         n = features.size(1)
         x = F.silu(first(features))
+        if modulation is not None:
+            x = x*modulation[0]+modulation[1]
         x = x+F.silu(near(neighborhood(x,(-1,0,1))))
         history = torch.cat((past,x),1)
         taps = torch.cat([history[:,j:j+n] for j in range(HISTORY+1)],-1)
         time = F.silu(temporal(taps))
         h = x+F.silu(merge(torch.cat((x,time),-1)))
+        if modulation is not None:
+            h = h*modulation[2]+modulation[3]
         h = h+F.silu(wide(neighborhood(h,(-5,-2,0,2,5))))
         return LIMIT*torch.tanh(out(h)),history[:,n:].contiguous()
 
     def forward(self,dry,base,past,context,*,export=False):
+        return self._refine(dry,base,past,context,None,export)
+
+    def _refine(self,dry,base,past,context,modulation,export):
         if not export:
             validate(dry,base,past,context,self.window.device)
         # 'current' has just been emitted by the three originals. The pending
@@ -154,7 +161,7 @@ class HopRemix(nn.Module):
         audio = torch.cat((*before,present,pending),dim=-1)*self.window
         z = fft(audio,export).permute(0,1,4,2,3,5)
         features,gate = bank.analyze(z,self.coordinates,self.pairs)
-        weights,after = self.weights(features,context)
+        weights,after = self.weights(features,context,modulation=modulation)
         change = inverse(bank.transfer(z,weights,gate),export)[...,2*H:3*H]
         primary = current[:,:3]
         limited = protect(dry,primary,primary+flatten(change),self.edges,self.arm)
