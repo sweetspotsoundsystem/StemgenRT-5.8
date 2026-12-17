@@ -5321,3 +5321,110 @@ checks to pass. Across all 213 artists, allow at most five whose worst
 fixed fader move adds error greater than one percent of dry energy
 relative to the release. Keep the existing file screen, confidence
 intervals and moving-fader diagnostics separate.
+
+## Separate stereo center and width on a prepared deck
+
+The earlier centered transfer can move a complex fraction of any input
+estimate to any foreground, with the same weights on left and right.
+That ties the amount moved from the center of the stereo field to the
+amount moved from its edges. Test whether relaxing that constraint
+improves the four stems while keeping the mono mix usable.
+
+Use the same four aligned frozen estimates, 2,048-sample window,
+512-sample step, 128 frequency bands and seven centered frames as the
+protected file model. Keep both distance limits on every foreground.
+After overlap-add, apply the original taper and the strict projection
+toward both silence and the dry signal. Recompute Other by subtracting
+the three corrected foregrounds from the same aligned stereo input.
+
+All arms have the same 20,560 parameters, shared initialization and
+waveform, spectrum and Drums minus Bass objectives. The additional
+layers are present in all training states. Multiply unused paths by
+zero so all gradients exist and the optimizer can replay every step.
+
+- `local` uses the original linked stereo projection of
+  `GuardedRemix("joint")`. Hide the new cues and the second head.
+- `split` applies different complex transfers to the sum and
+  difference of the left and right inputs. Hide the new cues.
+- `joint` also adds twelve stereo features to the first layer.
+  They summarize the phase and magnitude of shared width between
+  each pair of input estimates.
+
+Use half the sum for mid and half the difference for side. Both heads
+start at zero and produce 24 real values per band. Interpret them as
+three by four complex matrices. Each real and imaginary coefficient
+uses 0.6 times the hyperbolic tangent. Multiply the output of each
+matrix by the same foreground activity factors. Add the two results
+for left and subtract side from mid for right. The matrix for each
+axis acts only on its own input. A mono signal cannot produce stereo
+difference if all four input estimates and the histories are mono.
+
+For each unordered pair of sources, multiply the first channel
+difference by the complex conjugate of the second and halve the
+result. Average over the bins of a band. Divide the real and imaginary
+parts by the product of both sources' stereo root powers, using the
+same energy floor as the linked model. Swapping left and right
+leaves these products unchanged.
+
+Use the same 2,240 ordinary excerpts from 198 recordings by 70 training
+artists. Keep the eight shards, four passes, exclusion intervals and
+two ordinary examples per step. Pair them with one physical solo or mute
+and a transition involving a third artist. Use the same 4,608 preceding
+and 3,072 following context samples around the scored crop. Take 4,480
+CUDA updates per arm, replay steps 2 and 1,121 from saved states and
+verify all cached inputs and sources before scoring.
+
+```sh
+python -m stemgenrt.axis_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.axis_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.axis_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+Compute the same whole-passage stereo error energies as the protected
+file experiment. On 426 ordinary passages and 424 transitions also save
+the three squared errors and three cross products per interval. Include
+direct energies of Drums plus Bass plus Vocals and Drums minus Bass
+plus Vocals as independent checks. Evaluate in double precision on CUDA.
+Count eight values for each of eight intervals and four outputs per
+passage, including the release. Check all 217,600 values and reconcile
+each set with the whole-passage measurements.
+
+Independently reconstruct both limits from the release and dry audio
+in double precision. Check every scored stereo foreground on 128
+blocks per input. Add 1e-24 to each energy in a ratio. Allow 0.0051 dB
+over the permitted value on each of 11,773,440 comparisons before
+replays. All three arms use both strict limits.
+
+On the same 850 ordinary and transition passages, record the energies
+of the mono fold-down and the stereo difference. For a waveform with
+channels L and R, accumulate half the squared sum and half the squared
+difference. The former measures sending the usual mono average to
+both speakers. Their sum must recover the stereo energy. Check the dry
+input, all four targets, all four errors and three foreground error
+pairs. Reject error products that imply negative energy.
+
+Keep the original stereo eligibility, energy floor and artist weights
+for both axes. Report paired intervals for each model against the
+release, for the full model against linked stereo and for the
+additional phase cues against separate transfers alone. Resample
+artists for ordinary audio and artist pairs for transitions. The
+exploratory mono target requires a nonnegative four-stem mean against
+the linked control in each panel. A club's loudspeaker and room
+response are outside this measurement.
+
+For a separate exploratory target, seek a four-source improvement of
+at least 0.20 dB over the strict comparator on each commercial panel
+and no drop on either studio panel. Require all physical solo and mute
+checks to pass. Across all 213 artists, allow at most five whose worst
+fixed fader move adds error greater than one percent of dry energy
+relative to the release. Keep the existing file screen, confidence
+intervals and moving-fader diagnostics separate.
