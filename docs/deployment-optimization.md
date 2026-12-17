@@ -1039,3 +1039,26 @@ The current gains are applied when the audio is read. Measure actual
 device latency, wake times and starvation on the intended host. The
 tests cover finite samples, ordering, resets, overflow rejection,
 variable rates and missing audio. They do not certify a buffer size.
+
+## Play a file with independent transfers for stereo center and width
+
+Export `stemgenrt.axis_remix_export` with `joint` for both stereo cues
+and separate complex coefficients. Use `split` to omit the added cues
+or `local` to link the coefficients. Give the model the aligned dry
+deck and its four completed stereo estimates. Keep stereo throughout
+file preparation, including for a mono PA. If needed, fold the
+finished mix to mono after applying the four faders.
+
+Use a separate set of five state arrays per deck, with 135,177 values.
+The graph accepts 512, 1,024, 2,048 or 4,096 samples per call. It adds
+3,072 samples after the original 128-sample alignment. The smallest
+call requires 3,712 readable input samples. Zero-pad at the end and
+trim to the actual duration. Restore all state at matching cue points
+or clear and pre-roll the two stages on a seek.
+
+Counting both heads and the additional cue projection gives 675,840
+dense and complex multiply-accumulates per 128-sample hop. Measure
+the full cost on the host including transforms, cue calculations,
+overlap, memory access and final protection. The prepared file graph
+has no live input or host approval. The earlier optimized C++ kernel
+supports only its original linked model.
