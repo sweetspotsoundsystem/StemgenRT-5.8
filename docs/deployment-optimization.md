@@ -963,3 +963,79 @@ deck queue. Apply current faders to the aligned outputs. Check the
 actual host's scheduling and reserve. The shortest group still needs
 at least 3,712 readable input samples. This path assumes advance file
 access and has no live-input qualification.
+
+## Play the model trained with the Huber penalty for fader moves
+
+Use `stemgenrt.huber_remix_export` with `joint` for the Huber loss
+or `log` for the logarithmic control. Both graphs use the uniform
+twofold power allowance. The `local` comparator has a strict limit.
+Supply the original stereo estimates and the aligned dry input.
+The output delay is 3,072 samples after release alignment. Each
+graph runs independently of the current fader settings.
+
+Keep the five state arrays and 135,177 values separate per deck.
+Preserve them together at cue points or clear and pre-roll both stages
+at a seek. Feed 512, 1,024, 2,048 or 4,096 samples per call. Zero-pad
+at the file end. The smallest group still requires at least 3,712
+readable samples including release alignment. Apply current fader
+gains after correction. Keep the released path for unbuffered input.
+
+The extra 638,976 dense and complex multiply-accumulates per 128-sample
+hop exclude transforms, overlap-add, energy reductions, conditional
+projection and memory access. Measure sustained two-deck playback on
+the target host. The file experiment grants no deployment approval.
+
+## Mix two prepared decks with independent playback rates
+
+Use `stemgenrt/prepared_mixer.h` for separated file audio that has
+already been aligned and trimmed to the playhead. It accepts the
+512-sample output groups of the protected transfer and other aligned
+stereo four-stem models. It has no dependency on a specific set of
+weights. This example uses eight groups of storage per deck.
+
+```cpp
+#include <memory>
+#include "stemgenrt/prepared_mixer.h"
+
+using Mixer = stemgenrt::prepared::Mixer<8>;
+auto mixer = std::make_unique<Mixer>();
+```
+
+Use one preparation worker per deck and one audio consumer. Allocate
+the mixer and input buffers before starting the threads. Use deck
+indices zero and one. Count groups independently from zero after
+discarding each model's initial alignment delay.
+
+- On each worker, check `mixer->accepts(deck, index)` before running
+  the next group. If full, wait off the audio thread. Fill a
+  `Mixer::Block` with contiguous finite samples, indexed by stem,
+  then channel, then sample. Use Drums, Bass, Vocals, Other order.
+  Call `mixer->publish(deck, index, block)`. Advance the index only
+  after a successful write. Supply adjacent zero padding at the end.
+- On the consumer, call `mixer->mix(rates, gains, output)` once per
+  128-sample callback. Use `Mixer::Rates`, `Mixer::Gains` and
+  `Mixer::Stereo` for the three arrays. Each rate is an integer
+  number of source samples consumed per callback from 64 to 192.
+  Use 128 for normal speed. This is linear interpolation with pitch
+  changes. Include the crossfader in each finite gain. Store gains
+  in deck, stem, output sample order. Output contains the summed left
+  channel followed by the summed right channel. Reserve headroom.
+- Check the returned `valid` and `missing` fields. An invalid rate
+  silences the mix and leaves both positions unchanged. Bit zero or
+  one of `missing` signals that the corresponding deck lacked data
+  at the start of a valid call. Only the unavailable side goes silent.
+  Both playheads continue. Each read includes a guard sample at the
+  next position, including at integer phases. A producer catching up
+  after a gap must continue computing every group in sequence.
+- On a seek, stop both workers and the consumer before calling
+  `mixer->clear()`. Reset or restore the separators at matching
+  positions and prefill the queues before playing. The mixer alone
+  cannot restore model histories. Never clear it during playback.
+
+Eight output groups cover 4,096 samples of track audio, about 92.9 ms
+at normal speed. The centered protected model needs 7,296 readable
+input samples to fill that queue including first-stage alignment.
+The current gains are applied when the audio is read. Measure actual
+device latency, wake times and starvation on the intended host. The
+tests cover finite samples, ordering, resets, overflow rejection,
+variable rates and missing audio. They do not certify a buffer size.

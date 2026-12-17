@@ -5232,3 +5232,92 @@ checks to pass. Across all 213 artists, allow at most five whose worst
 fixed fader move adds error greater than one percent of dry energy
 relative to the release. Keep the existing file screen, confidence
 intervals and moving-fader diagnostics separate.
+
+## Keep pressure on large errors during fader moves
+
+A louder foreground can improve a drum break and expose more leakage
+on a solo. Measure both outcomes while testing a training penalty
+whose derivative stays large when the error becomes severe.
+
+Use the centered transfer with 19,384 trainable parameters and frozen
+release outputs. Keep the original distance limit to the dry input on
+every 512-sample stereo block. Recompute Other from the aligned input
+after the projected changes to Drums, Bass and Vocals.
+
+- `local` reproduces the two strict limits and the original training
+  loss of `GuardedRemix("joint")`.
+- `log` allows up to twice the original power in each foreground. Use
+  the same moving fader loss as in `MovingRemix("joint")`.
+- `joint` allows the same doubling of power. Use a one-sided Huber
+  penalty for moving faders. Both relaxed arms use the projection
+  and taper of `LiftedRemix("uniform")`.
+
+For each ordinary crop let e be the increase in squared stereo error
+relative to the release under the worst sequence of four gains.
+Choose each gain continuously from zero to one. Maximize the increase
+separately on eight consecutive intervals of 8,192 samples. Solve all
+six squares of the gain problem as in the earlier moving fader loss.
+Sum the maxima, then divide by the full crop's dry energy with a
+mean-square floor of 1e-12. Equal gains give zero, so e is nonnegative.
+
+The logarithmic term is `0.06 log(1 + (e / 0.01)²)`. Its slope peaks
+at 6 when the excess reaches one percent of dry energy, then decays.
+The Huber term is zero up to e = 0.001. Set
+`t = max(0, (e − 0.001) / 0.005)`. Use `0.03 t²` up to t = 1 and
+`0.06 (t − 0.5)` thereafter. Its slope with respect to e reaches
+12 at e = 0.006 and stays there. This comparison changes the shape
+and strength of the loss together.
+
+Average the penalty over the two ordinary examples and add it to
+the ordinary term. Keep all waveform, spectrum and Drums minus Bass
+losses. Keep weights of 0.8 for ordinary music and 0.2 for physical
+interventions. The gains are used only during training and scoring.
+No extra inference weights, preview or track history are required.
+
+Use the same 2,240 ordinary excerpts from 198 recordings by 70 training
+artists. Keep the eight shards, four passes, exclusion intervals and
+two ordinary examples per step. Pair them with one physical solo or mute
+and a transition involving a third artist. Use the same 4,608 preceding
+and 3,072 following context samples around the scored crop. Take 4,480
+CUDA updates per arm, replay steps 2 and 1,121 from saved states and
+verify all cached inputs and sources before scoring.
+
+```sh
+python -m stemgenrt.huber_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.huber_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.huber_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+Compute the same whole-passage stereo error energies as the protected
+file experiment. On 426 ordinary passages and 424 transitions also save
+the three squared errors and three cross products per interval. Include
+direct energies of Drums plus Bass plus Vocals and Drums minus Bass
+plus Vocals as independent checks. Evaluate in double precision on CUDA.
+Count eight values for each of eight intervals and four outputs per
+passage, including the release. Check all 217,600 values and reconcile
+each set with the whole-passage measurements.
+
+Independently reconstruct both limits from the release and dry audio
+in double precision. Check every scored stereo foreground on 128
+blocks per input. Add 1e-24 to each energy in a ratio. Allow 0.0051 dB
+over the permitted value on each of 11,773,440 comparisons before
+replays. Count growth beyond the original limit plus that same
+roundoff margin in each relaxed arm, in both and in each arm alone.
+These counts cover 1,962,240 foreground blocks.
+
+For a separate exploratory target, seek a four-source improvement of
+at least 0.20 dB over the strict comparator on each commercial panel
+and no drop on either studio panel. Require all physical solo and mute
+checks to pass. Across all 213 artists, allow at most five whose worst
+fixed fader move adds error greater than one percent of dry energy
+relative to the release. Keep the existing file screen, confidence
+intervals and moving-fader diagnostics separate.
