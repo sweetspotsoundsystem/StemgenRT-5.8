@@ -1290,3 +1290,49 @@ transfer taper at zero. Both deployment paths use that same sample.
 Verify all offsets, state restart and deadlines on the intended host.
 Plugin buffering, device I/O and scheduling require separate checks.
 This experiment leaves the release and its plugin behavior unchanged.
+
+## Live joint waveform and spectral output
+
+Use `stemgenrt.hybrid_remix_export` to export the selected CUDA
+endpoint. The default ONNX graph shifts the output internally. Feed
+a single stereo signal from the DJ mixer's main output. Send one
+128-sample block per call and carry all 15 state tensors. Do not
+apply a second shift. For the streaming PyTorch interface call
+`process_inline`. The matching dry path at this interface has 127
+samples of alignment. For a finite signal pad the last block, flush
+once with zeros, discard the 127 leading samples and keep the original
+length.
+
+For native playback add `--native` to the same export command and
+verify the resulting checksum before loading. Use
+`stemgenrt::hybrid::Transfer::read` from
+`stemgenrt/hybrid_transfer.h`. Keep the previous and current global
+summaries, spectral numerator tails, Drums waveform tail and other
+inputs in the same order as the worker transfer. Call `process_inline`
+once per block. Use one transfer instance and one set of three workers
+for the entire stereo mix. Keep their states continuous through cuts,
+fader moves and crossfades. Reset all four components together when
+the audio stream restarts. No queued output or additional audio call
+is needed.
+
+This path uses 255 samples including acquisition (5.782 ms at
+44.1 kHz). The 128-sample callback deadline remains 2.9025 ms.
+Measure the complete implementation on the intended live host.
+The research export does not qualify a plugin or change the release.
+
+### Earlier learned waveform filters
+
+The same `stemgenrt.inline_output` command also accepts the learned
+waveform model's training plan and final endpoint. The current
+worker tails supply the first sample of the original estimates, but
+the earlier filter changes this sample too. `stemgenrt.atom_inline`
+recovers it with the filter coefficients in slot 14 and the original
+sample history in slot 13. All state indices are zero-based. The
+spectral difference channels and the new transform have zero weight
+there. No input beyond this hop enters the calculation.
+
+This ONNX export has the same 127-sample alignment and one-call
+flush as the hybrid model. Use the returned audio directly. The
+original waveform training and scoring code keeps its historical
+alignment. Check numerical parity and block completion on the target
+host before using either export live.

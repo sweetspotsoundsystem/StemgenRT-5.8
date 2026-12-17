@@ -3,17 +3,20 @@ import argparse
 from pathlib import Path
 import json
 
-from . import hop_remix, lowband_remix, worker_remix
-from . import hop_remix_export, lowband_remix_export, worker_remix_export
+from . import hop_remix, lowband_remix, worker_remix, hybrid_remix
+from . import hop_remix_export, lowband_remix_export, worker_remix_export, hybrid_remix_export
+from . import atom_inline, atom_remix, atom_remix_export
 from .peer_readout_training import read,sha
 from .specialist_exchange_export import export_adapter
 
 FAMILIES = ((hop_remix,hop_remix_export),(lowband_remix,lowband_remix_export),
-            (worker_remix,worker_remix_export))
+            (worker_remix,worker_remix_export),(hybrid_remix,hybrid_remix_export))
 
 
 def export_inline(model, destination):
     """Keep the 15 state slots intact. The host must consume every returned block as-is."""
+    if type(model) is atom_remix.StreamingRemix:
+        return atom_inline.export_inline(model,destination)
     for family,_ in FAMILIES:
         if type(model) is family.StreamingRemix:
             break
@@ -58,9 +61,9 @@ def main():
     if (sha(args.plan) != args.sha256 or sha(folder/"endpoint.json") != args.endpoint_sha256
             or plan != read(args.plan)):
         raise ValueError("Mismatched plan or endpoint")
-    for family,api in FAMILIES:
+    for family,api in (*FAMILIES,(atom_remix,atom_remix_export)):
         if plan["schema"]==family.SCHEMA and args.arm in family.ARMS:
-            model = api.load_fitted(plan,folder,args.sha256,args.arm)
+            model = api.load_fitted(plan,folder,args.sha256,args.arm).eval()
             break
     else:
         raise ValueError("Expected a supported live training plan")

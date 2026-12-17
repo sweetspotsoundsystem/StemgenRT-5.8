@@ -108,7 +108,7 @@ class Transfer {
   int mode() const noexcept { return static_cast<int>(blob_.back()); }
   const float* divisor() const noexcept { return taper() + step; }
 
-  void spectra() noexcept {
+  float spectra() noexcept {
     double p = 0, q = 0;
     for (int i = 0; i < outputs; ++i) {
       p += static_cast<double>(emitted_[i]) * emitted_[i];
@@ -139,6 +139,7 @@ class Transfer {
         p[3] = static_cast<float>(.5 * (y.re - x.re));
       }
     }
+    return gain;
   }
 
   void analyze() noexcept {
@@ -451,6 +452,16 @@ class Transfer {
  protected:
   void apply(const float* dry, const float* audio, const std::array<const float*,3>& stems,
              const std::array<const float*,3>& tails, float* output, const float* mod) noexcept {
+    with_waveform(dry, audio, stems, tails, output, mod,
+                  [](const auto&, const auto&, const auto&, float, const auto&) noexcept
+                      -> const float* { return nullptr; });
+  }
+
+  // Optional time-domain change, with no access to any later worker result.
+  template<class Function>
+  void with_waveform(const float* dry, const float* audio, const std::array<const float*,3>& stems,
+                     const std::array<const float*,3>& tails, float* output, const float* mod,
+                     Function waveform) noexcept {
     for (int i = 0; i < inputs; ++i) {
       for (int k = 0; k < 3; ++k) {
         emitted_[k*inputs+i] = stems[k][i];
@@ -459,12 +470,15 @@ class Transfer {
       emitted_[3*inputs+i] = dry[i] - ((stems[0][i]+stems[1][i])+stems[2][i]);
       pending_[3*inputs+i] = audio[i] - ((pending_[i]+pending_[inputs+i])+pending_[2*inputs+i]);
     }
-    spectra();
+    const float gain = spectra();
     analyze();
     weights(mod);
     transfer();
+    const float* detail = waveform(state_, emitted_, pending_, gain, gate_);
     for (int k = 0; k < 3; ++k) {
       synthesize(k);
+      if (detail)
+        for (int i = 0; i < inputs; ++i) proposal_[i] += detail[k*inputs+i];
       protect(dry, output + k*inputs);
     }
     for (int i = 0; i < inputs; ++i)

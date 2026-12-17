@@ -144,7 +144,7 @@ class HopRemix(nn.Module):
     def forward(self,dry,base,past,context,*,export=False):
         return self._refine(dry,base,past,context,None,export)
 
-    def _refine(self,dry,base,past,context,modulation,export):
+    def _refine(self,dry,base,past,context,modulation,export,*,waveform=None):
         if not export:
             validate(dry,base,past,context,self.window.device)
         # 'current' has just been emitted by the three originals. The pending
@@ -164,7 +164,11 @@ class HopRemix(nn.Module):
         weights,after = self.weights(features,context,modulation=modulation)
         change = inverse(bank.transfer(z,weights,gate),export)[...,2*H:3*H]
         primary = current[:,:3]
-        limited = protect(dry,primary,primary+flatten(change),self.edges,self.arm)
+        proposal = primary+flatten(change)
+        if waveform is not None:
+            transform,coefficients = waveform
+            proposal = proposal+flatten(transform(before[1],present,pending,gate,coefficients))
+        limited = protect(dry,primary,proposal,self.edges,self.arm)
         result = stream.combine(dry,limited.unbind(1))
         return result,sequence[...,n:].contiguous(),after
 
