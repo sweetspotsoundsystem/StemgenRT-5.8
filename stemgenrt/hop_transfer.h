@@ -233,7 +233,9 @@ class Transfer {
     }
   }
 
-  void weights() noexcept {
+  // Optional per-call gains and biases, first before neighboring bands
+  // and again between temporal mixing and the wider frequency layer.
+  void weights(const float* mod) noexcept {
     const float* first = blob_.data();
     const float* adjacent = first + 33 * channels;
     const float* temporal = adjacent + 73 * channels;
@@ -244,6 +246,7 @@ class Transfer {
     float* past = state_.data() + history;
     for (int g = 0; g < bands; ++g)
       dense<1,32>(first, {features_.data()+g*32}, first_.data()+g*channels);
+    if (mod) modulate(first_.data(), mod);
     for (int i = 0; i < stride; i += channels) {
       const float* middle = first_.data()+i;
       dense<3>(adjacent, {i ? middle-channels : nullptr, middle, i+channels < stride ? middle+channels : nullptr},
@@ -255,6 +258,7 @@ class Transfer {
                           start+4*stride, start+5*stride, center}, joint);
       dense<2>(merge, {center, joint}, merged_.data()+i, center);
     }
+    if (mod) modulate(merged_.data(), mod + 2*channels);
     slide(past, 6*stride, current_.data(), stride);
     for (int g = 0; g < bands; ++g) {
       auto read = [this](int i) -> const float* {
@@ -264,6 +268,14 @@ class Transfer {
       dense<5>(wide, {read(g-5), read(g-2), read(g), read(g+2), read(g+5)}, v, read(g));
       dense<1,channels,true>(out, {v}, filter_.data() + 24*g);
     }
+  }
+
+  static void modulate(float* hidden, const float* mod) noexcept {
+    for (int g = 0; g < bands; ++g)
+      for (int i = 0; i < channels; ++i) {
+        float& x = hidden[g*channels+i];
+        x = x * mod[i] + mod[channels+i];
+      }
   }
 
   void transfer() noexcept {
@@ -433,6 +445,12 @@ class Transfer {
   void process(const float* dry, const float* audio,
                const std::array<const float*,3>& stems, const std::array<const float*,3>& tails,
                float* output) noexcept {
+    apply(dry, audio, stems, tails, output, nullptr);
+  }
+
+ protected:
+  void apply(const float* dry, const float* audio, const std::array<const float*,3>& stems,
+             const std::array<const float*,3>& tails, float* output, const float* mod) noexcept {
     for (int i = 0; i < inputs; ++i) {
       for (int k = 0; k < 3; ++k) {
         emitted_[k*inputs+i] = stems[k][i];
@@ -443,7 +461,7 @@ class Transfer {
     }
     spectra();
     analyze();
-    weights();
+    weights(mod);
     transfer();
     for (int k = 0; k < 3; ++k) {
       synthesize(k);

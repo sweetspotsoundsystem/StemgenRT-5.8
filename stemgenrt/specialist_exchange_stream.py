@@ -33,7 +33,7 @@ def verify(peers):
                 "The carrier and synthesis normalizations must be identical")
 
 
-def encode(model,features,long,local,glob):
+def encode(model,features,long,local,glob,*,return_memory=False):
     core = model.backbone
     z = core.encode_features(features)
     if long is not None:
@@ -43,10 +43,10 @@ def encode(model,features,long,local,glob):
             chunk = chunk.reshape(*features.shape[:2],2,j-i,w)
             added.append(module(chunk.permute(0,1,3,2,4).flatten(3)))
         z = z + torch.cat(added,dim=2)
-    return core.temporal_context(z,local,glob)
+    return core.temporal_context(z,local,glob,return_memory=return_memory)
 
 
-def analyze(peers, audio, states, *, export=False, return_long=False):
+def analyze(peers, audio, states, *, export=False, return_long=False, return_memory=False):
     """Compute one carrier, the long Bass evidence, and the three private pre-mask tensors."""
     # State indices are 0..4 Drums, 5..8 Bass, 9..12 Vocals.
     short = torch.cat((states[0],audio),-1)
@@ -68,9 +68,9 @@ def analyze(peers, audio, states, *, export=False, return_long=False):
         power = wide.real.square()+wide.imag.square()
     scale = power.mean((1,3),keepdim=True).clamp_min(1.e-8).sqrt()
     low = torch.log1p((power+1.e-12).sqrt()/scale).permute(0,2,1,3)
-    drums,dl,dg,context = encode(peers[D],features,None,states[1],states[2])
-    bass,bl,bg,_ = encode(peers[B],features,low,states[6],states[7])
-    vocals,vl,vg,_ = encode(peers[V],features,None,states[10],states[11])
+    drums,dl,dg,context,*dm = encode(peers[D],features,None,states[1],states[2],return_memory=return_memory)
+    bass,bl,bg,_,*bm = encode(peers[B],features,low,states[6],states[7],return_memory=return_memory)
+    vocals,vl,vg,_,*vm = encode(peers[V],features,None,states[10],states[11],return_memory=return_memory)
     branch = peers[D]
     if export:
         wave_input = short[...,-256:].reshape(1,1,512)
@@ -90,7 +90,10 @@ def analyze(peers, audio, states, *, export=False, return_long=False):
              long[...,-3968:].clone(),bl,bg,states[8],voice[...,-896:].clone(),vl,vg,states[12])
     result = (drums,bass,vocals),spectrum,emitted[:,0],later
     # The readout may inspect the existing Bass transform without another FFT.
-    return (*result,wide) if return_long else result
+    if return_long:
+        result = (*result,wide)
+    # These are the existing last-layer GRU outputs, one per worker and hop.
+    return (*result,(dm[0],bm[0],vm[0])) if return_memory else result
 
 
 def affine(module, x):

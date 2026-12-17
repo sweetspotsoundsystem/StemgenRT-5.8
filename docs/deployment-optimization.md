@@ -1234,3 +1234,59 @@ decks and restarts. Compare every audio and state value with the original
 workers. Measure scheduling delays and missed deadlines separately.
 This experiment leaves installed plugins, default exports and release
 selection unchanged.
+
+## Live output with the alignment inside the graph
+
+Use `stemgenrt.worker_remix_export` with the fitted worker plan. Its
+default FP32 graph returns 128 stereo samples per stem, ready for the
+host. With 128 samples of acquisition and **127 samples of alignment**,
+signal delay is 255 samples, or **5.782 ms at 44.1 kHz**. This leaves no
+room for an additional queue. A 128-sample block arrives every 2.9025 ms.
+
+Read the architecture in the export receipt. Check
+`embedded_inline_output`, a sample rate of 44100 and
+`algorithmic_latency_samples` equal to 255. Supply one block per call
+and feed back all 15 returned state tensors. Use the audio as returned.
+Applying `emit_inline` again would shift it twice. Delay a parallel dry
+path by 127 samples at this interface. For a finite stream, pad its final
+block, flush once with a zero block, discard the first 127 samples and
+keep exactly the input length.
+
+The same output rule is available to fitted live hop, low-band and
+worker models through this command.
+
+```sh
+python -m stemgenrt.inline_output --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+For PyTorch worker models use `process_inline` on one hop. The lower
+level `forward` and the earlier families' original raw graphs retain
+128 samples of alignment for reference tests. Their raw audio requires
+the separate inline step before live use.
+
+### Three independent workers
+
+For the native path add `--native` to the worker export command, use a
+new destination and verify the binary against its receipt. Load it
+outside the callback with `stemgenrt::worker::Transfer::read` from
+`stemgenrt/worker_transfer.h`. Use one transfer object per deck and the
+matching original workers. Keep both worker state banks until assembly.
+
+Call `process_inline` once with the previous stereo input, current
+stereo input, three completed estimates, three current spectral
+numerator tails, the current Drums waveform tail, previous and current
+global summaries and disjoint output storage. Use the same channel-major
+layout as the live hop transfer. The pointers in each triplet must
+follow Drums, Bass, Vocals order. The tails occupy states 3, 8 and 12.
+Drums waveform uses state 4. In states 2, 7 and 11 point to the last
+192, 160 and 192 floats of each single-stream tensor respectively.
+The transfer keeps 2,048 prior audio values and 4,608 prior features.
+Reset it together with the workers and the previous input on a new deck.
+
+The first sample at the next synthesis boundary is already determined.
+The synthesis windows start at zero, normalization at one and the
+transfer taper at zero. Both deployment paths use that same sample.
+Verify all offsets, state restart and deadlines on the intended host.
+Plugin buffering, device I/O and scheduling require separate checks.
+This experiment leaves the release and its plugin behavior unchanged.
