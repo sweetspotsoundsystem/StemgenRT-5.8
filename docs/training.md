@@ -5514,3 +5514,75 @@ cold starts, seeks, solo and mute controls, cuts and fades. Audit both
 energy limits on every completed foreground hop in double precision.
 These are development data. Audio quality, timing and listening are
 separate requirements.
+
+## Learn finer bass corrections from earlier output
+
+This experiment leaves all three streaming models frozen. Every
+128-sample call uses the two short histories, the newly completed
+estimates and the capped provisional spectral tails already available
+in the same call. It can also inspect summaries of earlier output.
+It never needs the subsequent input block.
+
+### Compare two frequency resolutions
+
+Keep all 256 non-Nyquist bins from the existing 512-point spectrum.
+For each of the eight source channels, multiply the current 128 samples
+by a fixed 128 by 64 sinusoid matrix. Store 32 complex coefficients and
+one energy value per hop. Combine the fourteen preceding summaries with
+the current projection and the tapered partial projection. Rotate each
+term by its position in a 2,048-sample analysis. This gives bins 0 through
+31 at about 21.53 Hz spacing. The left taper is constant within a hop,
+with amplitude 0.5 minus 0.5 times the cosine of the phase at its center.
+It reaches one after ten hops.
+
+The two spectra give 32 short bands and 16 bass bands. Sort the bands
+by center frequency before exchanging local and temporal features.
+Keep the short band's position first on a tie. Reuse the same 24-wide
+network for all 48 bands and undo the permutation before applying the
+complex coefficients. Each transfer acts on left and right equally.
+The complete short correction and the low-frequency residual add.
+The latter requires only the emitted 128 samples of the inverse
+transform. Suppress its contribution to a stem when its current energy
+falls below one quarter of its mean energy over the preceding history.
+
+### Compare the controls
+
+* **Local** uses both resolutions. Neither the distance to silence nor
+  the distance to the dry input may increase on any foreground hop.
+* **Joint** retains the dry limit. Extra foreground power depends on
+  two measurements relative to dry stereo power. Take the smaller of
+  the power estimate and the power removed by subtracting that estimate
+  from the dry signal. Allow no increase up to 1/16 and up to double
+  the initial power from 1/4 onward. Use cubic smoothstep in between.
+* **Shallow** uses the joint limits and the same current estimates and
+  tails. It uses only two preceding estimates in its spectrum and
+  energy comparison. Keep six prior network frames in all three cases.
+
+Check both distances again after applying the edge taper. Fall back
+to the original estimate on a failed check. During evaluation recompute
+the allowance independently using double precision on the actual
+stereo waveform. A single hop cannot borrow power from a later one.
+
+### Train and evaluate
+
+Cache 20 preceding hops so every training step recomputes the six
+prior embeddings with its current weights and fourteen prior estimates.
+The optimizer sees 1,120 scheduled ordinary passages and 1,120
+corresponding controls. The latter comprise 280 solos, 280 mutes,
+280 cuts and 280 fades. Each arm takes 2,240 updates. Retain the same
+moving-fader Huber penalty. Require exact replay of steps 2 and 1,121.
+Use only the registered CUDA device. Preserve the completed checkpoint
+on interruption and check the plan and input hashes again on restart.
+
+```sh
+python -m stemgenrt.lowband_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.lowband_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.lowband_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Use the same four development panels, artist weights, confidence
+intervals and physical controls as in the live hop study. Compare
+Joint against the release and Local. Report the effect of the extra
+history separately against Shallow. Quality and playback deadlines
+must both be checked before any change to deployment.
