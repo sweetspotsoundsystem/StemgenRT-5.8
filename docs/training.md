@@ -5652,3 +5652,77 @@ The default deployment graph emits the live alignment directly.
 Training and waveform audits keep the original synthesis alignment
 internally. Compare the same physical samples after trimming 127
 samples from the live path or 128 from the internal reference.
+
+## Joint waveform and spectral correction for live input
+
+The hybrid transfer reads the same three worker states as the worker
+model. It uses them to predict stereo filters for each boundary of
+the current hop. It keeps the spectral model's original frequency
+network and applies the two changes together before enforcing either
+distance limit.
+
+### Waveform filters
+
+Read the most recent global GRU layer of Drums, Bass and Vocals in
+that order. The previous and current vectors each have 544 numbers.
+A shared network maps each vector through 96 hidden units to 408
+coefficients. Each set forms two banks of three outputs by four
+inputs with 17 taps. The modes are mid and side. The tap offsets
+are zero and both signs of 1, 2, 4, 8, 16, 32, 64 and 128 samples.
+
+Read samples from the last completed hop, this estimate and the
+partial synthesis terms already returned in this call. Cap those
+partial terms at the current estimate's total energy. A positive
+offset that crosses the estimate boundary uses the capped partial
+values. A later worker call can never supply a sample. Both filter
+banks see the same signals. Crossfade their outputs over 128 samples
+and apply the spectral activity gates. Recompute the two endpoints
+from the worker states so no filter prediction enters the next call.
+
+* **Joint** adds this waveform change to the spectral proposal. Keep
+  the distance to the original mixture and allow twice the original
+  power of each foreground stem.
+* **Local** runs the same model with the strict power limit.
+* **Spectral** sets every time-domain coefficient to zero with the
+  Joint limits. For identical spectral weights this reproduces the
+  shorter spectral transfer.
+
+Use the same taper and post-projection checks as the original
+spectral model. Recompute Other as the ordered residual after both
+changes. The 103,176 trainable parameters add 669,696 dense
+multiply-accumulates per hop, counting both sets of coefficients.
+The two additional state tensors still contain 6,656 floats total.
+
+### Training and replay
+
+The live separator receives one stereo signal from the DJ mixer.
+For transitions, apply the same fade or cut to the two songs and to
+their corresponding reference stems before running the three workers.
+The model cannot access the individual player outputs or fader positions.
+
+The worker cache already contains the aligned previous and current
+summaries. Retain eight preceding output hops. Two supply the initial
+spectral context and the next six rebuild the band embeddings with
+the current weights. No gradients or state travel back into the three
+original workers.
+
+Use the registered CUDA device for every update and replay. Preserve
+the last completed checkpoint on interruption. Check the plan,
+inputs, sources and GPU before an authorized resume. Train each
+variant for 2,240 steps with the same moving-fader penalty, replay
+steps 2 and 1,121 and evaluate the final exponential moving average.
+Use 1,120 ordinary inputs paired with 280 solos, 280 mutes, 280 cuts
+and 280 fades. Evaluate waveform changes against Spectral separately
+from the two power limits.
+
+```sh
+python -m stemgenrt.hybrid_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.hybrid_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.hybrid_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+The default graph consumes and emits 128 samples per channel with
+127 samples of alignment, for 255 samples including acquisition at
+44.1 kHz. Raw internal waveform measurements use 128 samples of
+alignment. Trim the respective prefixes to compare the same signal.
