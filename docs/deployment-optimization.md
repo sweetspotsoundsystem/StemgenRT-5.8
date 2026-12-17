@@ -1140,3 +1140,97 @@ and saved-state restart. Time complete calls with one and two decks.
 Report upper percentiles, missed deadlines and backlog. Measured
 latency on the intended hardware and plugin configuration remains
 necessary before deployment. These exports leave the release intact.
+
+## Inline playback with finer bass bands
+
+Use `stemgenrt.lowband_remix_export` for the FP32 graph. For three
+workers supply `--native` to the same export command and load the
+verified binary with `stemgenrt::lowband::Transfer::read` from
+`stemgenrt/lowband_transfer.h`. Load it outside the audio callback.
+The file includes the forward projection, block phases, inverse matrix
+and all transfer weights for one arm. These constants have a separate
+format from the short model.
+
+Call `process` with the previous and current stereo inputs, the three
+completed foreground outputs and their three new spectral tails. Use
+the disjoint, channel-major output storage described in the live hop
+guide. Finish the call with
+`stemgenrt::lowband::Transfer::emit_inline`, supplying current input,
+new spectral tails 3, 8 and 12, Drums waveform tail 4 and the output
+buffer. The Python reference is `lowband_remix_export.emit_inline`.
+Both use the new worker states. The first point still has unit divisor,
+zero current synthesis weight and zero taper.
+
+The full graph uses 128 samples of alignment. With the inline step,
+discard 127 initial samples and flush the end with one zero hop. Match
+the dry stream to 127 samples of alignment. Including acquisition this
+is **255 samples or 5.782 ms** at 44.1 kHz. No file, prepared stem or
+additional worker reserve enters this path. Host I/O and processing
+deadlines need separate measurements.
+
+Alongside the 13 original states, preserve two tensors per deck. The
+first has 9,328 floats for two prior short estimates per channel and
+fourteen summaries per channel. The second holds 6,912 floats for six
+frames of 48 bands with 24 features. Restore and reset these together
+with the three workers and the last input. Missing or old state at a
+seek can change the opening even with the same model.
+
+Each arm uses 11,280 parameters and at most 758,784 dense
+multiply-accumulates per hop including the partial Fourier transforms.
+The separate 512-point transforms, nonlinearities, reductions and
+scheduling also cost time. Measure full 128-sample calls on one and two
+decks, including final assembly. Report every missed 2.9025 ms deadline.
+The released model and host compensation settings remain unchanged.
+
+## Optional fixed-size transforms for independent workers
+
+The released Drums and Vocals workers each perform a 1,024-point
+analysis and synthesis per channel. Bass uses both plus a 4,096-point
+analysis. Use the pinned independent FP32 export to create a separate
+set of three graphs for a native experiment.
+
+```sh
+python -m stemgenrt.fixed_fourier --source models/independent.onnx \
+  --destination /path/to/new-workers
+```
+
+Check the resulting `manifest.json` before loading. The exporter
+rejects an unexpected parent checksum or an existing destination.
+It records the input and output worker hashes, phase tables and native
+header. Use ONNX Runtime 1.26.0 on the CPU. Generate the tables with
+the same runtime build and platform as the intended workers. Always
+keep the original exports available for comparison.
+
+The native runner needs C++17, strict FP32 and disabled contraction
+(`-ffp-contract=off` with GCC or Clang). Register the extra domain
+before creating the worker sessions. The bank and environment must
+outlive the sessions.
+
+```cpp
+#include "stemgenrt/fixed_fourier.h"
+
+Ort::Env environment(ORT_LOGGING_LEVEL_ERROR, "workers");
+stemgenrt::fourier::Bank bank;
+Ort::SessionOptions settings;
+settings.SetIntraOpNumThreads(1);
+settings.SetInterOpNumThreads(1);
+settings.Add(bank.domain);
+Ort::Session bass(environment, ORT_TSTR("bass.onnx"), settings);
+```
+
+Keep an independent set of states and input and output storage for each
+deck. These graphs still require five Drums states, four Bass states
+and four Vocals states. Follow the same final assembly and inline
+alignment as above. The transforms change no trained weights and add
+no state or signal delay. Standard sessions without the custom domain
+cannot load these graphs.
+
+The forward and inverse transforms use separate tables obtained from
+a unit impulse at position one. Both halves of each butterfly use
+their measured phases. Rounding the second half by negating a result
+from the first can change the worker trajectory. Check the complete
+trajectory on the target machine, including signed zeros, simultaneous
+decks and restarts. Compare every audio and state value with the original
+workers. Measure scheduling delays and missed deadlines separately.
+This experiment leaves installed plugins, default exports and release
+selection unchanged.
