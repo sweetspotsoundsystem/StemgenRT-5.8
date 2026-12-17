@@ -5120,3 +5120,115 @@ checks to pass. Across all 213 artists, allow at most five whose worst
 fixed fader move adds error greater than one percent of dry energy
 relative to the release. Keep the existing file screen, confidence
 intervals and moving-fader diagnostics separate.
+
+## Learn how much of a rejected correction to keep on a prepared deck
+
+The protected transfer can discard a useful correction. Estimate how
+far to move from the protected foreground toward the proposed sound.
+Make a fresh decision for every 512-sample stereo block and every
+foreground. Neither deck needs a persistent instrument identity.
+
+Call the released foreground p, the stereo recording x and the strictly
+protected foreground L. Use both limits and the 16-sample edge taper
+of `GuardedRemix("joint")` to compute L. Take the vector from L to
+the original tapered proposal. Limit its length to 40 percent of the
+smaller of the norms of p and p − x. Use both channels together.
+
+Let P, R and X be the respective squared norms of p, p − x and x.
+Divide the smallest of P, R, X − P and X − R by X, with the
+denominator floored at 1e-18. Map the result linearly from 1/64 to
+1/8, clamp to the unit interval and call it t. Multiply the shortened
+vector by `t² (3 − 2t)` to obtain D. This keeps the original distance
+limits near silence, near the full recording and when removing either
+component would materially increase the energy.
+
+All three arms have the same centered seven-frame context.
+
+- `local` uses L.
+- `blend` uses L + 0.5 D.
+- `joint` computes L + g D. Choose one gain g in the unit interval per
+  stereo foreground and block.
+
+If the maximum gain is c and the smooth multiplier is s, each output
+distance is at most `1 + 0.4 c s` times its original radius, up to
+roundoff. Check both squared distances after synthesis and allow
+0.005 dB for roundoff. Fall back to L for a failed check. Always form
+Other by subtracting the three foregrounds from the aligned recording.
+
+Pool the proposed filter coefficients in eight equal frequency regions.
+Concatenate 192 averages and 15 values describing the three foregrounds.
+These include two relative powers, log change size and the two cosines
+of the change with L and L − x. A 32-unit hidden layer with SiLU
+activation feeds three sigmoid outputs. Start the final layer at zero.
+The first learned gain is one half.
+
+After the context crop, set the target for each gain to the closest
+point to that foreground's reference on the segment. For a reference y,
+clamp the inner product of D and y − L divided by the squared length
+of D to the unit interval. Weight the regression by
+`||D||² / (||D||² + 1e-5 X)` with denominators floored at 1e-18.
+Zero displacement gives zero training weight.
+
+Add 0.10 times the mean weighted squared regression error to the
+waveform, spectral, Drums minus Bass and physical intervention objective.
+Train the decision head in all three arms. Detach its inputs and targets
+from the transfer. Only the learned arm uses the head in the audio path.
+Each arm trains 19,384 transfer parameters and 6,755 decision parameters.
+The released models stay frozen. No reference enters playback.
+
+Use the same 2,240 ordinary excerpts from 198 recordings by 70 training
+artists. Keep the eight shards, four passes, exclusion intervals and
+two ordinary examples per step. Pair them with one physical solo or mute
+and a transition involving a third artist. Use the same 4,608 preceding
+and 3,072 following context samples around the scored crop. Take 4,480
+CUDA updates per arm, replay steps 2 and 1,121 from saved states and
+verify all cached inputs and sources before scoring.
+
+```sh
+python -m stemgenrt.advantage_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.advantage_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.advantage_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --windows 1 --destination "$NEW_GRAPH"
+```
+
+Compare all arms on the same 5,110 physical inputs in four development
+panels. Use zero padding at file ends. Check the original estimates
+against the frozen records, replay 104 inputs and verify a second file
+partition on 40 complete streams. Keep the audio thresholds for solos,
+mutes, jumps, cold starts, cuts and fades. The separate file screen
+allows up to 4,096 required input samples for one 512-sample group
+including release alignment. It grants no live-input or host approval.
+
+Compute the same whole-passage stereo error energies as the protected
+file experiment. On 426 ordinary passages and 424 transitions also save
+the three squared errors and three cross products per interval. Include
+direct energies of Drums plus Bass plus Vocals and Drums minus Bass
+plus Vocals as independent checks. Evaluate in double precision on CUDA.
+Count eight values for each of eight intervals and four outputs per
+passage, including the release. Check all 217,600 values and reconcile
+each set with the whole-passage measurements.
+
+Independently reconstruct both limits from the release and dry audio
+in double precision. Check every scored stereo foreground on 128
+blocks per input. Add 1e-24 to each energy in a ratio. Allow 0.0051 dB
+over the permitted value on each of 11,773,440 comparisons before
+replays. Count six events on
+each of the 1,962,240 foreground blocks. These events cover partial
+or full permission and growth in each distance beyond the strict
+allowance for each of the two relaxed arms.
+
+On ordinary music and transitions, recompute the learned model's
+proposal and require bitwise playback agreement. For each of the
+2,550 foreground passages save stereo error at zero, half, full,
+learned and reference-selected movement. Also save the active block
+count and sums of predicted and optimal gains. The reference choice
+uses isolated targets after playback. It estimates the opportunity
+on this segment and cannot be used during a set.
+
+For a separate exploratory target, seek a four-source improvement of
+at least 0.20 dB over the strict comparator on each commercial panel
+and no drop on either studio panel. Require all physical solo and mute
+checks to pass. Across all 213 artists, allow at most five whose worst
+fixed fader move adds error greater than one percent of dry energy
+relative to the release. Keep the existing file screen, confidence
+intervals and moving-fader diagnostics separate.

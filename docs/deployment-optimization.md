@@ -882,3 +882,84 @@ The extra 638,976 dense and complex multiply-accumulates per 128-sample
 hop exclude transforms, overlap-add, energy reductions, conditional
 projection and memory access. Measure sustained two-deck playback on
 the target host. The file experiment grants no deployment approval.
+
+## Play a centered model with a learned correction gain
+
+Export `stemgenrt.advantage_remix_export` with `--arm joint` to
+include the per-foreground decision. The other arms skip the decision
+head during playback. Supply the aligned dry stereo stream and its
+released stems. Use the same 3,072-sample delay for both. The gain
+uses the current completed stereo block and the same centered features
+as the correction. It adds no state or preview.
+
+Keep the five state arrays and 135,177 values separate per deck.
+Preserve them together at cue points or clear and pre-roll both stages
+at a seek. Feed 512, 1,024, 2,048 or 4,096 samples per call. Zero-pad
+at the file end. The smallest group still requires at least 3,712
+readable samples including release alignment. Apply current fader
+gains after correction. Keep the released path for unbuffered input.
+
+The extra computation per 128-sample hop is an estimated 640,656
+dense and complex multiply-accumulates for the learned arm and
+638,976 for each control. These counts exclude transforms, overlap-add,
+feature pooling, energy reductions, projections and memory access.
+Measure sustained two-deck playback on the intended hardware. This
+file experiment grants no deployment approval.
+
+## Run the protected file correction in C++17
+
+This playback option implements `GuardedRemix("joint")` from the
+two-limit experiment. It expects completed estimates from the same
+first stage. Use the existing `guarded_remix_training` plan and its
+final checkpoint. The learned correction gain in the next experiment
+has its own graph and a different interface.
+
+```sh
+python -m stemgenrt.prepared_transfer_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --destination "$NEW_TRANSFER"
+```
+
+The command prints the file size, SHA-256, source model identity,
+recorded first stage, state shapes and alignment. Verify the file hash
+with that receipt before loading the transfer. Keep the receipt with
+the matching first stage. The file contains a 16-byte format tag, the
+six dense weight matrices in input-major order with their biases,
+the analysis window, frequency positions and projection taper. The
+values use little-endian IEEE binary32. Use an ordinary floating-point
+build without fast math. The numerical tests disable contraction.
+
+Include `stemgenrt/prepared_transfer.h` from the source tree or installed
+package. Construct a separate instance per deck outside the audio
+callback. Allocate the instance and any saved states on the heap.
+
+```cpp
+#include <fstream>
+#include <memory>
+#include "stemgenrt/prepared_transfer.h"
+
+using Transfer = stemgenrt::prepared::Transfer;
+
+std::unique_ptr<Transfer> open_transfer(const char* verified_path) {
+    std::ifstream file(verified_path, std::ios::binary);
+    return std::make_unique<Transfer>(Transfer::read(file));
+}
+```
+
+Call `deck->process(dry, estimates, output)` on the preparation worker.
+Supply three disjoint contiguous FP32 arrays. Use 512 samples per channel
+in each array. Store the dry input as two channels. For both stem arrays
+use Drums, Bass, Vocals, Other order with left then right inside each
+stem. All inputs must be finite. The call reuses deck storage and does
+no file access. It adds 3,072 samples of alignment. Discard the first
+six output blocks, pad the last input block and feed six additional
+zero blocks to flush the end. Trim to the file length.
+
+For a cue, save a copy of `deck->state()` together with the release
+separator state at the same position. Restore both on the same model
+and check the return value of `deck->restore(saved)`. Alternatively,
+call `deck->clear()`, reset the release model and pre-roll both stages.
+Keep each instance on one worker and send completed audio through the
+deck queue. Apply current faders to the aligned outputs. Check the
+actual host's scheduling and reserve. The shortest group still needs
+at least 3,712 readable input samples. This path assumes advance file
+access and has no live-input qualification.
