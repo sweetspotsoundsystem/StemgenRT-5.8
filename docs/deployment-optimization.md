@@ -1062,3 +1062,81 @@ the full cost on the host including transforms, cue calculations,
 overlap, memory access and final protection. The prepared file graph
 has no live input or host approval. The earlier optimized C++ kernel
 supports only its original linked model.
+
+## Run the live spectral transfer without an extra queue
+
+`stemgenrt.hop_remix_export` can write a single experimental ONNX
+graph or, with `--native`, a small binary for the C++17 class
+`stemgenrt::live::Transfer` in `stemgenrt/hop_transfer.h`. The
+native binary contains the six layers, windows, frequency coordinates,
+synthesis denominator and variant number. Check its SHA-256 and the
+three worker identities in the export receipt before use. Load and
+construct one transfer per stream outside the audio callback.
+
+Use the original three worker partitions on each 128-sample stereo
+input. After they finish, pass the following to `process` in order.
+
+1. Supply the previous stereo input (zero initially) and current stereo input.
+2. Pass three pointers to the completed Drums, Bass and Vocals audio.
+3. Pass three pointers to the corresponding **new** spectral numerator
+   tails. Their zero-based indices in the 13-state graph are 3, 8 and 12.
+   Each contains 256 contiguous floats in channel-major order. Neither
+   the Drums waveform tail nor any samples from a subsequent call belong here.
+4. Supply a disjoint buffer for four channel-major stereo outputs in
+   Drums, Bass, Vocals, Other order.
+
+Each call consumes and returns exactly 128 samples per channel.
+Clear all workers, both transfer states and the previous input together
+at reset. A snapshot must also preserve all three parts. The transfer
+adds 6,656 state floats for the last two output hops and six prior
+feature frames. The ONNX graph exposes them after the original 13
+states. The native code packs each stereo pair into one complex
+transform, uses fixed storage and writes the result within this call.
+
+### Emit the first known sample immediately
+
+For inline playback, finish **both** the original and corrected paths
+with this stateless operation, inside the same timed callback.
+
+```cpp
+stemgenrt::live::Transfer::emit_inline(
+    audio, {drums_tail, bass_tail, vocals_tail}, drums_wave_tail, output);
+```
+
+Here `audio` is the current stereo input. Pass the three newly returned
+spectral tails (3, 8 and 12), the newly returned Drums waveform tail (4)
+and the assembled four outputs. All indices are zero-based. Use the
+unmodified worker outputs to update state. Call this function exactly
+once per block, including the final zero hop. The Python reference is
+`hop_remix_export.emit_inline(block, audio, after)`. It accepts a single
+call and the returned states of the corresponding model.
+
+At position zero, the current spectral synthesis window and the Drums
+waveform synthesis window both vanish. The divisor is one. The filter
+taper is zero there too. The next block's first Drums value is therefore
+the sum of the two returned Drums tails at zero. Bass and Vocals equal
+their respective tail values. Subtract these three from the first input
+sample to recover Other. Keep positions 1 through 127 and append those
+four stereo values. This preserves the entire aligned waveform. Changing
+the windows, normalization or edge taper requires a new proof.
+
+The reference graph has 128 samples of alignment. Inline playback has
+**127 samples of alignment**. With 128 samples of acquisition this is
+**255 samples (5.782 ms)**. Discard 127 leading samples once after reset,
+flush with one zero hop and trim to the input length. A continually
+running host must align the corresponding dry signal to the same 127
+samples. Use the timeline appropriate to the saved state at seeks.
+This path assumes no additional host queue or worker reserve.
+
+At 44.1 kHz the processing deadline is **2.9025 ms per hop**. Waiting
+for another block would violate the live contract.
+Account separately for any host queues, plugin worker
+reserve and device I/O. Each variant adds 11,280 parameters and 380,928
+dense multiply-accumulates per hop. The count excludes the transforms,
+feature arithmetic, constraints, memory movement and scheduling.
+
+Check agreement with one-hop PyTorch including every state, seek, EOF
+and saved-state restart. Time complete calls with one and two decks.
+Report upper percentiles, missed deadlines and backlog. Measured
+latency on the intended hardware and plugin configuration remains
+necessary before deployment. These exports leave the release intact.

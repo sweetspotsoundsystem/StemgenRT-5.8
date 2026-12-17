@@ -5428,3 +5428,89 @@ checks to pass. Across all 213 artists, allow at most five whose worst
 fixed fader move adds error greater than one percent of dry energy
 relative to the release. Keep the existing file screen, confidence
 intervals and moving-fader diagnostics separate.
+
+## Correct live audio inside the current 128-sample call
+
+The hop experiment uses the three frozen streaming specialists. At
+44.1 kHz it accepts one stereo hop of 128 samples and emits one hop.
+Training and evaluation use the reference graph with 128 samples of
+alignment. Discard one hop and flush with a single zero hop. For live
+deployment, use the inline output in the deployment guide. It emits
+the same waveform with 127 samples of alignment. Including acquisition,
+the signal delay is 255 samples (5.782 ms). No correction reads another
+call or waits for the rest of a track.
+
+### Recover the useful part of a short spectrum
+
+Use two previously emitted hops, the newly emitted hop and the
+provisional contributions that the spectral decoders have just written
+to their overlap states. Divide the latter by the same fixed overlap
+denominator as the originals. Use the incoming mixture to reconstruct
+the provisional fourth stem. Cap the combined power of those four
+provisional signals at the combined power of the four emitted signals.
+The Drums waveform branch contributes only to completed estimates.
+
+Apply a rising half cosine to the first 256 samples and a falling one
+to the last 128. Leave samples 256 through 383 flat. Compute a 512-point
+real Fourier transform for each source and channel. Group the first 256
+bins in sets of one, three, eight and twenty bins, with eight bands at
+each width. Use per-source levels, stereo width, six complex pairwise
+correlations, relative energy and frequency coordinates. A relative
+floor of 0.001 and an absolute floor of 1e-7 stabilize the local phase
+features when spectral power is small.
+
+Project 32 features to 24 channels. Use the adjacent bands, six prior
+feature frames and the current frame, then offsets of two and five
+bands in both directions. Share a complex three-by-four transfer
+between stereo channels. Its last layer starts at zero. Set the
+Nyquist correction to zero. After inverse transformation keep only the
+flat 128 samples of each change. No overlap from a later call enters
+the result. Compute Other by subtraction after all three corrections.
+
+### Compare three causal variants
+
+All three use the same moving-fader Huber objective and the same
+network size. The distance to the aligned dry signal bounds solo
+error. The distance to zero bounds power when a stem is absent.
+Apply both constraints to each 128-sample stereo foreground separately.
+Taper the change over eight samples at each end. Recheck the two
+energies after tapering and revert that foreground to its original hop
+if either exceeds its bound by more than 0.005 dB.
+
+- `local` keeps both squared distances at or below their original values.
+- `joint` allows up to twice the original foreground power and retains
+  the solo constraint. This is the primary candidate. The extra power
+  can allow more leakage, so the measured mute checks still apply.
+- `trailing` uses the same bounds as `joint` with zeros in place of
+  the provisional decoder contributions.
+
+### Train and verify the live model
+
+Keep eight extra hops of estimates before each scored passage. The
+first two supply sample history and the next six supply feature
+history. Recompute the latter with the current weights at every update.
+The feature history never receives target audio. Use the streaming
+study's 1,120 ordinary examples, 280 solos, 280 mutes and 560
+transitions. The ordinary term includes the Drums minus Bass error and
+a penalty for the largest error increase over eight successive groups
+of four independent fader gains. Evaluate this penalty only in training.
+The common loss also retains the physical control terms.
+
+Use 2,240 updates per arm with four shards and exact replay at steps
+2 and 1,121. The optimizer, evaluation and preparation of the music
+features all require the registered CUDA device. A change to inputs or
+programs invalidates the run. Preserve the latest completed checkpoint
+on interruption. Resume only after confirming the device and the plan.
+
+```sh
+python -m stemgenrt.hop_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.hop_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.hop_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Compare the final moving averages across four artist panels. Include
+cold starts, seeks, solo and mute controls, cuts and fades. Audit both
+energy limits on every completed foreground hop in double precision.
+These are development data. Audio quality, timing and listening are
+separate requirements.
