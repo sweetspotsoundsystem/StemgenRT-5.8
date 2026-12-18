@@ -177,9 +177,9 @@ def sample_halves(child,frames,previous,*,export=False):
     return signal[:,0],ahead[:,0],tail
 
 
-def original(peers,x,states,*,export=False,return_memory=False,return_local=False):
+def original(peers,x,states,*,export=False,return_memory=False,return_local=False,exchange=None):
     bands,spectrum,wave,later,*memory = stream.analyze(
-        peers,x,states,export=export,return_memory=return_memory,return_local=return_local)
+        peers,x,states,export=export,return_memory=return_memory,return_local=return_local,exchange=exchange)
     outputs,details,tails = [],[],[]
     for i,(key,slot) in enumerate(zip(SOURCES,(3,8,12),strict=True)):
         child = peers[key]

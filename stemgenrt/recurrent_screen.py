@@ -104,7 +104,7 @@ def check_branch(arm,net):
             raise ValueError("The global control received local observations")
 
 
-def context(peers,dry,start,guard):
+def context(peers,dry,start,guard,*,exchange=None):
     """Warm the recurrent state, then expose the current call's private information.
 
     The scored crop needs eight preceding synthesis hops. The first one
@@ -121,10 +121,10 @@ def context(peers,dry,start,guard):
         states = model.stream.begin(peers,dry.size(0))
         for part in dry[...,:split].split(data.base.BLOCK,-1):
             guard()
-            states = model.original(peers,part,states)[3]
+            states = model.original(peers,part,states,exchange=exchange)[3]
     guard()
     current = F.pad(dry[...,split:],(0,H))
-    memory,aligned,raw,_ = model.original(peers,current,states)
+    memory,aligned,raw,_ = model.original(peers,current,states,exchange=exchange)
     physical = dry[...,start-PRE:]
     if (not torch.equal(physical,aligned) or raw.shape!=(dry.size(0),8,2,physical.size(-1))
             or memory.shape!=(dry.size(0),physical.size(-1)//H+1,model.VALUES)):

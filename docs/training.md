@@ -6153,3 +6153,67 @@ named or remaining-stem control against the start. Keep the independent
 hundredfold error criterion and full evaluation requirement. All four
 panels have been examined in earlier studies. Confirmation on new
 recordings and real-time device tests remain necessary.
+
+## Can one worker use another worker's history?
+
+[DeFormer's source interaction](https://arxiv.org/html/2612.27220v1#S4.SS2)
+motivated a smaller causal test. Each of the three existing specialists
+still takes the same stereo signal. Place one attention operation between
+its two recurrent layers. Keep the final four-stem attention readout in
+both arms. This experiment changes the information entering the second
+recurrent layer and adds no further analysis frame.
+
+The first layer makes a query for each frequency band from the current
+local and global representation. Keys and values come from the preceding
+hop's first local GRU output. For multiple hops, prepend layer zero of
+the initial state to the trajectory and discard the final value. The
+first query after a reset therefore receives zero values. A one-hop
+graph reads the saved state directly.
+
+Use separate bias-free projections for Drums, Bass and Vocals. Their
+20, 17 and 20 bands give 57 positions. Each query, key and value has
+width eight. Scale the dot product by the inverse square root of eight.
+Add a frequency preference of minus half the squared distance in octaves
+between band centers, floored at −4.5. Compute the center as the midpoint
+of the band's bin edges. Apply softmax over positions and project each
+message back to the receiver's width. Add it to the first layer's output.
+Initialize that last projection to zero.
+
+| Model | Messages available between recurrent layers |
+| --- | --- |
+| `self` | Only the receiver's own bands |
+| `cross` | All 57 bands |
+| `masked` | Restrict the trained cross model to its own bands during scoring |
+
+The first two variants train from identical parameters with independent
+optimizer and moving-average states. Masked playback copies the trained
+weights unchanged. Compare against both the separately trained control
+and the same model with incoming peer messages blocked.
+
+Use the same 140 updates, original passages, edits, targets and response
+loss as the paired attenuation study. All 7,866,572 worker parameters,
+35,736 readout parameters and 8,704 new parameters train together. The
+new group uses the same warm-up, cosine decay and 0.5 gradient limit,
+with a peak rate of 0.0015. Use the previous rates for workers and
+readout. Both arms save and restore all three AdamW parameter groups
+and repeat updates 2 and 71 from complete checkpoints. The state
+includes the training cursor, runtime, random streams, input identity
+and moving averages. Train and replay only on the registered GPU.
+A pause or CUDA failure requires explicit authorization to resume.
+
+```sh
+python -m stemgenrt.latent_exchange_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.latent_exchange_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.latent_exchange_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm cross --destination "$NEW_GRAPH"
+```
+
+Keep the same 1,362 held recordings and 256 source removals. Score each
+recording separately with 32,768-sample blocks and check the release
+waveform hashes. In every panel require at least 0.20 dB over starting
+attention and 0.05 dB over self attention with both lower paired bounds
+above zero. Require a positive mean against masked playback, the preceding
+response model and the worker summary model. Retain the limits on
+individual stem, transition and control losses. Report the ratio of
+pooled squared errors separately. All comparisons are development tests.
+A passing candidate needs confirmation on fresh recordings.
