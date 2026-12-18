@@ -1494,3 +1494,24 @@ native host also needs the matching worker weights. The live graph
 has 128 samples of input acquisition and 127 samples of alignment.
 At 44.1 kHz the 255 samples give 5.782 ms of signal delay. Verify
 the 2.9025 ms callback deadline separately on the intended hardware.
+
+## Deploying a paired input-response candidate
+
+Training uses controlled changes to the mix. Playback takes one stereo
+signal. Neither reference signals nor fader settings are inputs to the
+separator. Both training arms have the same streaming graph and state
+layout as the aligned band model. Latency remains 128 input samples
+plus 127 samples of alignment, or 5.782 ms at 44.1 kHz. The callback
+period is 2.9025 ms. Host and device timing still need measurement.
+
+Use `stemgenrt.stem_response_export` to recreate the chosen moving
+average and write a self-contained FP32 graph. The graph includes the
+new weights of every worker and the correction stage. For a native
+worker split, assemble the three children of the fitted model as
+`IndependentStems(**net.peers).eval()`. Export that object using
+`independent_export.export_fp32`, partition its graph and build
+the correction with `band_state_remix_export.export_native(net, path)`.
+Check all three worker weight digests and the adapter digest together.
+Substituting the earlier release workers changes the estimates. Keep the
+inline sample assembly and check the complete stream against the fitted
+reference before measuring delivery time.
