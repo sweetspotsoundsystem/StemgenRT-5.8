@@ -64,15 +64,31 @@ def binding(p,path,digest):
             raise ValueError("Source or input changed: "+str(k))
 
 
-def signature(out,h,step):
+def cache_layout(visits):
+    """Each cache holds one 280-pair shard for all passes or a single pass."""
+    if type(visits) is not int or visits not in (1,data.PASSES):
+        raise ValueError("Invalid cache visit count")
+    return data.SHARDS*visits,data.BATCHES//visits
+
+
+def signature(out,h,step,*,visits=1):
     """Bind a checkpoint to all shards used through its last completed batch."""
     if type(step) is not int or not 0<=step<=TOTAL:
         raise ValueError("Invalid shard cursor")
     selected = []
-    for i in range((step+data.BATCHES-1)//data.BATCHES):
+    _,updates = cache_layout(visits)
+    for i in range((step+updates-1)//updates):
         path = out/f"features-{i}.json"
         row = read(path)
-        ids = range(i*data.PER_SHARD,(i+1)*data.PER_SHARD)
+        group = i//visits
+        ids = range(group*data.PER_SHARD,(group+1)*data.PER_SHARD)
+        if visits!=1 and (type(row.get("visit")) is not int or row["visit"]!=i%visits
+                or type(row.get("source_shard")) is not int or row["source_shard"]!=group
+                or any(type(clip.get("offset")) is not int or clip["offset"]<65536 or clip["offset"]%4096
+                       or "donor_offset" not in clip or (clip["donor_offset"] is not None and
+                           (type(clip["donor_offset"]) is not int or clip["donor_offset"]<65536
+                            or clip["donor_offset"]%4096)) for clip in row["clips"])):
+            raise ValueError("Changed cache visit or missing excerpt offsets")
         if (row["plan_sha256"]!=h or row["device"]!="cuda:0" or row["shard"]!=i
                 or [v["index"] for v in row["clips"]]!=list(ids) or row["sha256"]!=engine.seal(row["clips"])):
             raise ValueError("Inputs or order changed in a cached shard")
@@ -80,13 +96,20 @@ def signature(out,h,step):
     return engine.seal(selected)
 
 
-def fit(p,h,out,peers,*,recipe=RECIPE,prepare=data.prepare):
+def fit(p,h,out,peers,*,recipe=RECIPE,prepare=data.prepare,visits=1):
     """Use the same update addresses and recovery evidence for any matched readout."""
     require_cuda(p)
     if (len(recipe.arms)!=len(ARMS) or len(set(recipe.arms))!=len(ARMS)
             or p.get("arms")!=list(recipe.arms) or recipe.steps!=TOTAL or recipe.replays!=TEST_STEPS
             or p.get("schema")!=recipe.schema):
         raise ValueError("Adapter and registered optimizer schedule differ")
+    groups,updates = cache_layout(visits)
+    if visits!=1 and (p.get("visits",{}).get("pages")!=groups
+                      or p["visits"].get("updates_per_page")!=updates):
+        raise ValueError("The refresh schedule and cache layout disagree")
+    if visits==1 and "visits" in p:
+        raise ValueError("Refusing a fixed cache for changing training offsets")
+    fingerprint_at = partial(signature,out,h,visits=visits)
     checked = partial(engine.checked,recipe=recipe)
     new = partial(engine.new,recipe=recipe)
     update = partial(engine.update,recipe=recipe)
@@ -96,22 +119,24 @@ def fit(p,h,out,peers,*,recipe=RECIPE,prepare=data.prepare):
     if state.exists():
         digest = sha(state)
         completed = checked(state,digest,h)["step"]
-        systems,history,replays = restore(p,state,digest,h,signature(out,h,completed))
+        systems,history,replays = restore(p,state,digest,h,fingerprint_at(completed))
     else:
         systems,history,replays = new(p),[],[]
-    for shard in range(len(history)//data.BATCHES,data.SHARDS):
+    for shard in range(len(history)//updates,groups):
         require_cuda(p)
         with torch.random.fork_rng(devices=[DEV]):
             cache,info = prepare(p,peers,shard)
         record = out/f"features-{shard}.json"
         receipt = dict(plan_sha256=h,device="cuda:0",shard=shard,clips=info,sha256=engine.seal(info))
+        if visits!=1:
+            receipt.update(visit=shard%visits,source_shard=shard//visits)
         if record.exists():
             if read(record)!=receipt:
                 raise ArithmeticError("Regenerated features differ")
         else:
             save(record,receipt)
-        stop = (shard+1)*data.BATCHES
-        key = signature(out,h,stop)
+        stop = (shard+1)*updates
+        key = fingerprint_at(stop)
         print("Matched training",len(history),stop,key,flush=True)
         for step in range(len(history)+1,stop+1):
             require_cuda(p)
@@ -119,7 +144,7 @@ def fit(p,h,out,peers,*,recipe=RECIPE,prepare=data.prepare):
             history.append(row)
             if step in TEST_STEPS:
                 saved = out/f"before-{step}.pt"
-                test,trace,prior = restore(p,saved,sha(saved),h,signature(out,h,step-1))
+                test,trace,prior = restore(p,saved,sha(saved),h,fingerprint_at(step-1))
                 test_row = update(p,peers,cache,test,step)
                 trace.append(test_row)
                 a = bundle(p,h,key,systems,history,replays)
@@ -140,7 +165,7 @@ def fit(p,h,out,peers,*,recipe=RECIPE,prepare=data.prepare):
         del cache
     require_cuda(p)
     previous = checked(state,sha(state),h)
-    fingerprint = signature(out,h,TOTAL)
+    fingerprint = fingerprint_at(TOTAL)
     if (previous["step"]!=TOTAL or previous["cache"]!=fingerprint or len(replays)!=len(TEST_STEPS)
             or any(previous["history"][i]["step"]!=i+1 for i in range(TOTAL))):
         raise ArithmeticError("Incomplete paired training")
