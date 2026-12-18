@@ -1336,3 +1336,94 @@ flush as the hybrid model. Use the returned audio directly. The
 original waveform training and scoring code keeps its historical
 alignment. Check numerical parity and block completion on the target
 host before using either export live.
+
+### Cross-stem attention with the existing workers
+
+Use the left and right channels of the mixer output as the only audio
+input. At 44.1 kHz every call takes 128 stereo samples. The returned
+Drums, Bass, Vocals and Other have 127 samples of alignment. Including
+input acquisition, the signal delay is **255 samples (5.782 ms)**.
+The complete call must finish within 2.9025 ms. The research model
+has no lookahead, extra output queue or additional synchronization
+between workers.
+
+Use `StreamingRemix.process_inline` or the graph from
+`stemgenrt.stem_attention_remix_export` directly. The graph already
+contains the endpoint calculation. Do not shift its output again.
+The module also returns aligned samples on direct calls. Keep the
+15 states in their exported order. The two refinement states contain
+6,656 floats in total. Keep all state across changes in the mix and
+reset only when the input stream restarts. A finite stream needs
+one silent flush, removal of the initial 127 samples and trimming
+to its original length.
+
+For a native host, use the same plan and endpoint with `--native`
+and a fresh destination. Verify the receipt and worker hashes.
+Read the weights off the audio thread with
+`stemgenrt::stem_attention::Transfer::read` in
+`stemgenrt/stem_attention_transfer.h`. Keep both worker state banks
+through `process_inline`. Supply the previous and current stereo
+blocks, the three worker estimates and spectral numerator tails,
+the Drums waveform tail and the two sets of global recurrent vectors.
+Each triple is in Drums, Bass, Vocals order. Read the last layer of
+states 2, 7 and 11 with widths 192, 160 and 192 respectively. All
+indices are zero-based. Other uses the same input and estimates.
+
+The reference synthesis function exists for waveform tests only.
+Time the inline entry point on the intended host, including thread
+scheduling and audio delivery. A correct signal delay alone cannot
+establish plugin or device latency.
+
+### Optional x86 worker weight storage
+
+The same three worker graphs can use packed projection coefficients.
+This is a deployment experiment. The adapter, state layout, FFT sizes,
+128-sample call and inline endpoint stay unchanged. The activation and
+accumulation precision remains FP32. Rounding the weights can change
+the separated audio and recurrent trajectory.
+
+Start with the original independent FP32 graph. The exporter verifies
+its hash and exports the fixed transforms first. Choose new directories
+for the packed graph and its reference.
+
+```sh
+python -m stemgenrt.stereo_dense --source models/independent.onnx \
+    --destination workers-dense8 --profile Dense8
+python -m stemgenrt.stereo_dense --source models/independent.onnx \
+    --destination workers-expanded8 --profile Dense8 --expanded
+```
+
+`Global16` stores the 24 global matrices in binary16. `Dense16`,
+`Dense12` and `Dense8` cover 88 matrices including the band and
+waveform projections. The local recurrent matrices remain FP32.
+Fixed-point storage uses one power-of-two unit per output column.
+No calibration data or additional training is involved.
+
+The packed CPU kernels in `stereo_dense.h` require AVX2, FMA and
+F16C. Enable them only on CPUs with support for all three. Compile
+the worker translation unit with C++17 and flags such as
+`-mavx2 -mfma -mf16c -ffp-contract=off` on GCC or
+`/arch:AVX2 /fp:precise` on MSVC. Use ONNX Runtime 1.26.0. Register
+both custom domains before opening the three worker sessions and
+keep the operator banks alive for their entire lifetime.
+
+```cpp
+#include "fixed_fourier.h"
+#include "stereo_dense.h"
+
+stemgenrt::fourier::Bank transforms;
+stereo_dense::Bank projections;
+Ort::SessionOptions options;
+options.SetIntraOpNumThreads(1);
+options.SetInterOpNumThreads(1);
+options.Add(transforms.domain);
+options.Add(projections.domain);
+```
+
+For the expanded reference, register just the fixed transform bank.
+Verify the manifest, original graph, header hashes, worker order and
+state shapes before playback. Compare every output and state against
+the expanded reference on the intended hardware. Also compare the
+rounded model with the original FP32 weights to quantify the audio
+change. Check callback deadlines including all workers and final
+assembly. The packed kernels do not support Apple silicon.

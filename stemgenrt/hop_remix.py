@@ -108,6 +108,30 @@ def validate(dry,base,past,context,device):
         raise ValueError("Expected full hops, current decoder outputs and two past-state tensors")
 
 
+def encode_bands(layers,features,past,*,modulation=None):
+    """Return current contextual features and the unmodified causal history."""
+    first,near,temporal,merge,_,_ = layers
+    n = features.size(1)
+    x = F.silu(first(features))
+    if modulation is not None:
+        x = x*modulation[0]+modulation[1]
+    x = x+F.silu(near(neighborhood(x,(-1,0,1))))
+    history = torch.cat((past,x),1)
+    taps = torch.cat([history[:,j:j+n] for j in range(HISTORY+1)],-1)
+    time = F.silu(temporal(taps))
+    h = x+F.silu(merge(torch.cat((x,time),-1)))
+    if modulation is not None:
+        h = h*modulation[2]+modulation[3]
+    return h,history[:,n:].contiguous()
+
+
+def decode_bands(layers,h):
+    """Decode the contextual features using the last two projections."""
+    wide,out = layers[-2],layers[-1]
+    h = h+F.silu(wide(neighborhood(h,(-5,-2,0,2,5))))
+    return LIMIT*torch.tanh(out(h))
+
+
 class HopRemix(nn.Module):
     """Each output depends only on observations through the corresponding input call."""
     def __init__(self,arm):
@@ -126,25 +150,13 @@ class HopRemix(nn.Module):
         return tuple(self.window.new_zeros(batch,*s) for s in SHAPES)
 
     def weights(self,features,past,*,modulation=None):
-        first,near,temporal,merge,wide,out = self.layers
-        n = features.size(1)
-        x = F.silu(first(features))
-        if modulation is not None:
-            x = x*modulation[0]+modulation[1]
-        x = x+F.silu(near(neighborhood(x,(-1,0,1))))
-        history = torch.cat((past,x),1)
-        taps = torch.cat([history[:,j:j+n] for j in range(HISTORY+1)],-1)
-        time = F.silu(temporal(taps))
-        h = x+F.silu(merge(torch.cat((x,time),-1)))
-        if modulation is not None:
-            h = h*modulation[2]+modulation[3]
-        h = h+F.silu(wide(neighborhood(h,(-5,-2,0,2,5))))
-        return LIMIT*torch.tanh(out(h)),history[:,n:].contiguous()
+        h,history = encode_bands(self.layers,features,past,modulation=modulation)
+        return decode_bands(self.layers,h),history
 
     def forward(self,dry,base,past,context,*,export=False):
         return self._refine(dry,base,past,context,None,export)
 
-    def _refine(self,dry,base,past,context,modulation,export,*,waveform=None):
+    def _refine(self,dry,base,past,context,modulation,export,*,waveform=None,power_arm=None):
         if not export:
             validate(dry,base,past,context,self.window.device)
         # 'current' has just been emitted by the three originals. The pending
@@ -168,7 +180,8 @@ class HopRemix(nn.Module):
         if waveform is not None:
             transform,coefficients = waveform
             proposal = proposal+flatten(transform(before[1],present,pending,gate,coefficients))
-        limited = protect(dry,primary,proposal,self.edges,self.arm)
+        rule = self.arm if power_arm is None else power_arm
+        limited = protect(dry,primary,proposal,self.edges,rule)
         result = stream.combine(dry,limited.unbind(1))
         return result,sequence[...,n:].contiguous(),after
 
