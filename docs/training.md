@@ -6217,3 +6217,71 @@ response model and the worker summary model. Retain the limits on
 individual stem, transition and control losses. Report the ratio of
 pooled squared errors separately. All comparisons are development tests.
 A passing candidate needs confirmation on fresh recordings.
+
+## Can a different backing improve a single-input separator?
+
+The complementary blend study trains every parameter of the three workers
+and the joint attention readout used for paired stem response. Each of the
+two models has 7,902,308 trainable parameters. The interlayer exchange is
+a separate reference model. The blend controls and the additional mixtures
+are used only for training.
+
+Use the original sixteen training visits and order. These provide 3,960
+distinct excerpts from 175 recordings by 70 artists, with 1,467 different
+artist pairings. Every passage includes 88,064 warm-up samples and 65,536
+supervised samples. The optimizer sees 2,240 updates per model. Each
+update includes two unmodified stereo passages from different artists, a
+solo or mute, a cut or fade, two complementary blends and one additional
+example with a single instrument exposed.
+
+For recordings A and B, form the two mixes `c A + s B` and `c B - s A`
+with cosine and sine gains. Both channels get the same gains. Rotate all
+four labels independently using their assigned angles. Use a common
+rotation for the discrepancy between the recorded audio and the sum of
+the labels. This keeps each instrument's combined energy across both
+examples constant up to float rounding.
+
+* `shared` uses the same rotation for all instruments.
+* `separate` gives each instrument a different rotation. The angles have
+  absolute values 11.25, 33.75, 56.25 and 78.75 degrees. Both arms have
+  identical counts for every angle and sign on every source.
+
+Keep the moving-fader objective on the four original examples. Add a
+blend loss weighted by 0.45. Three quarters of this term supervise the
+remixed waveforms directly. The remaining quarter compares each estimate
+with the same rotation of the estimates on the two original recordings.
+Compute both losses relative to the combined source power of the original
+pair with a floor of 1% of the dry power.
+
+The additional example uses the more energetic occurrence of the chosen
+instrument from the two original tracks. Retain its level and either remove
+the rest or lower it by 24 dB. Include the complete warm-up. Each of the
+eight settings occurs 280 times. The extra loss has weight 0.15 and is zero
+when the chosen instrument is absent or below the activity floor.
+
+Use FP32 AdamW on CUDA. Ramp the readout and worker rates to 0.0003 and
+0.00006 over 80 updates, then decay each to one tenth of its peak. The
+moving average uses 0.99. Save the complete training state atomically at
+least every 20 steps. Repeat steps 2, 141, 1,121 and 2,101 after restoring
+the preceding checkpoint. Three repeats cross a page boundary. Verify the
+audio hashes and offsets of every consumed page and require exact optimizer,
+random state and parameter replay.
+
+```bash
+python -m stemgenrt.stem_blends_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_blends_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_blends_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm separate --destination "$NEW_GRAPH"
+```
+
+The trajectory reports use the first ordinary excerpt of 32 fixed control
+artists at steps 140, 560, 1,120, 1,680 and 2,240. They never select the
+checkpoint, change the learning rate or update the parameters. Evaluate
+the final moving averages on all 1,362 stereo inputs. Check the release
+hashes and reproduce the final trajectory measurements.
+
+Each panel must improve by 0.20 dB over starting attention and 0.05 dB
+over shared blending. Both comparisons need positive lower bounds. Also
+require positive gains over the previous worker, response and interlayer
+models. Allow at most 0.05 dB loss per stem or transition and 0.10 dB on
+each solo or mute control. Report total squared error separately.

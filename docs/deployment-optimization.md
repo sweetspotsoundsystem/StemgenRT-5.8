@@ -1548,3 +1548,19 @@ Retain state during ordinary cuts and fades. The three graphs repeat
 key and value projection work to avoid a mid-call dependency. Compare
 the whole graph, all three branches together and the live reference
 including every returned state before qualifying a host.
+
+### Deploying a model trained with complementary blends
+
+The training pair is absent from the live interface. Export either
+`shared` or `separate` with `stemgenrt.stem_blends_export` using the
+registered plan and endpoint hashes. Restore the model's own three
+workers and its corresponding 35,736-parameter output stage together.
+The ONNX graph uses one stereo block of 128 samples and carries 15
+state tensors between calls. It emits four aligned stereo blocks,
+including the last sample in the same call.
+
+The 128 samples of acquisition and 127 samples of output alignment give
+255 samples or 5.782 ms at 44.1 kHz. No extra prebuffer, future input,
+level controls or track metadata are needed. Check all output samples
+and carried states, then time the target host against the 2.9025 ms
+callback interval before using a model live.

@@ -101,9 +101,10 @@ def validate(p):
 class WorkerTrial:
     """One paired training loop, including exact restart, for both model families."""
     groups = ("head","workers")
+    total,replays = TOTAL,REPLAYS
 
     def __init__(self,recipe,training,rate):
-        if recipe.steps!=TOTAL or len(recipe.arms)!=2 or len(set(recipe.arms))!=2:
+        if recipe.steps!=self.total or len(recipe.arms)!=2 or len(set(recipe.arms))!=2:
             raise ValueError("Expected one matched pair on the fixed schedule")
         self.recipe,self.training,self.rate = recipe,training,rate
         self.checked = partial(prior.engine.checked,recipe=recipe)
@@ -185,7 +186,7 @@ class WorkerTrial:
         if (state["cache"]!=key or state["runtime"]!=p["training_runtime"]
                 or state["backend"]!=checkpoint._backend_state()
                 or [x["batch"] for x in state["history"]]!=p["order"][:state["step"]]
-                or [x["step"] for x in state["replays"]]!=[s for s in REPLAYS if s<=state["step"]]):
+                or [x["step"] for x in state["replays"]]!=[s for s in self.replays if s<=state["step"]]):
             raise ValueError("Recovery inputs, cursor or runtime changed")
         systems = self.new(p,peers)
         students,ema,opts = systems
@@ -199,6 +200,30 @@ class WorkerTrial:
         if rebuilt["sha256"]!=seal(state):
             raise ArithmeticError("Restoring the training state changed its contents")
         return systems,state["history"],state["replays"]
+
+    def advance(self,group,opt,value,moving_average,peers,guard):
+        require_training = all(v.device==DEV and v.requires_grad for v in group.parameters())
+        if not require_training or value.device!=DEV:
+            raise RuntimeError("Optimization must remain on CUDA")
+        guard()
+        if not torch.isfinite(value):
+            raise ArithmeticError("Nonfinite worker objective")
+        value.backward()
+        norms = []
+        for net in group.values():
+            if any(t.grad is None or t.grad.device!=DEV for t in net.parameters()):
+                raise RuntimeError("Disconnected worker or misplaced gradient")
+            norm = nn.utils.clip_grad_norm_(net.parameters(),self.training["clip"],error_if_nonfinite=True,foreach=False)
+            if not norm>0:raise ArithmeticError("Empty gradient group")
+            norms.append(float(norm))
+        if any(t.grad is not None for child in peers.values() for t in child.parameters()):
+            raise ArithmeticError("Gradient reached a frozen comparison")
+        guard()
+        opt.step()
+        with torch.no_grad():
+            for moving,current in zip(moving_average.parameters(),group.parameters(),strict=True):
+                moving.lerp_(current,1.-self.training["ema"])
+        return norms
 
     def update(self,p,peers,cache,systems,step):
         require_cuda(p)
@@ -235,23 +260,7 @@ class WorkerTrial:
             normal,natural,control = prior.base.objective(y[:4],prepared,"joint")
             extra = task.additional(y,target,dry,diff,self.loss_arm(arm))
             value = normal+task.WEIGHT*extra
-            if not torch.isfinite(value):
-                raise ArithmeticError("Nonfinite attenuation objective")
-            value.backward()
-            norms = []
-            for net in group.values():
-                if any(t.grad is None or t.grad.device!=DEV for t in net.parameters()):
-                    raise RuntimeError("Disconnected worker or misplaced gradient")
-                norm = nn.utils.clip_grad_norm_(net.parameters(),self.training["clip"],error_if_nonfinite=True,foreach=False)
-                if not norm>0:raise ArithmeticError("Empty gradient group")
-                norms.append(float(norm))
-            if any(t.grad is not None for child in peers.values() for t in child.parameters()):
-                raise ArithmeticError("Gradient reached a frozen comparison")
-            guard()
-            opt.step()
-            with torch.no_grad():
-                for moving,current in zip(ema[arm].parameters(),group.parameters(),strict=True):
-                    moving.lerp_(current,1.-DECAY)
+            norms = self.advance(group,opt,value,ema[arm],peers,guard)
             values[arm] = [float(v.detach()) for v in (value,natural,control,extra)]+norms
             del rows,y,value,normal,natural,control,extra
         return dict(step=step,batch=indices,roles=list(roles),lr=[self.rate(step,k) for k in self.groups],values=values)
