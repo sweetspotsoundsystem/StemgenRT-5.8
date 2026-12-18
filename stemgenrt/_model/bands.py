@@ -100,19 +100,25 @@ class CausalBandBackbone(nn.Module):
             values.append(module(chunk.permute(0, 1, 3, 2, 4, 5).flatten(3)))
         return torch.cat(values, dim=2)
 
+    def temporal_layer(self, bands, local_hidden, global_hidden, index):
+        """Advance one existing local/global layer and expose both state sequences."""
+        batch, frames = bands.shape[:2]
+        values = bands.permute(0, 2, 1, 3).reshape(batch * self.band_count, frames, self.width)
+        temporal, local_state = self.local[index](values, local_hidden[index:index + 1])
+        temporal = temporal.reshape(batch, self.band_count, frames, self.width).permute(0, 2, 1, 3)
+        bands = self.local_norm[index](bands + temporal)
+        projected = self.global_in[index](bands.flatten(2))
+        memory, global_state = self.global_memory[index](projected, global_hidden[index:index + 1])
+        shared = self.global_norm[index](projected + memory)
+        bands = bands + self.global_out[index](shared).reshape(batch, frames, self.band_count, self.width)
+        return bands, local_state, global_state, shared, memory, temporal
+
     def temporal_context(self, encoded, local_hidden, global_hidden, *, return_memory=False, return_local=False):
-        batch, frames = encoded.shape[:2]
         bands = self.input_norm(F.silu(encoded) + self.band_identity)
         locals_out, globals_out = [], []
         for index in range(self.layers):
-            values = bands.permute(0, 2, 1, 3).reshape(batch * self.band_count, frames, self.width)
-            temporal, local_state = self.local[index](values, local_hidden[index:index + 1])
-            temporal = temporal.reshape(batch, self.band_count, frames, self.width).permute(0, 2, 1, 3)
-            bands = self.local_norm[index](bands + temporal)
-            projected = self.global_in[index](bands.flatten(2))
-            memory, global_state = self.global_memory[index](projected, global_hidden[index:index + 1])
-            shared = self.global_norm[index](projected + memory)
-            bands = bands + self.global_out[index](shared).reshape(batch, frames, self.band_count, self.width)
+            bands, local_state, global_state, shared, memory, temporal = self.temporal_layer(
+                bands, local_hidden, global_hidden, index)
             locals_out.append(local_state)
             globals_out.append(global_state)
         result = bands, torch.cat(locals_out), torch.cat(globals_out), shared

@@ -64,23 +64,23 @@ def score_batch(p,peers,nets,examples,audit=False,*,snapshots=None):
     return measurements
 
 
-def responses(ordinary,quieter,truth,dry):
+def responses(ordinary,quieter,truth,dry,*,methods=METHODS):
     """Measure how much of a removed stem changes each estimate.
 
     Both audio inputs have already been separated. These independent
     full-mute diagnostics never change the model or the promotion rule.
     """
-    if (tuple(ordinary)!=METHODS or not isinstance(quieter,dict) or set(quieter)!=set(train.task.SOURCES)
+    if (tuple(ordinary)!=methods or not isinstance(quieter,dict) or set(quieter)!=set(train.task.SOURCES)
             or truth.ndim!=3 or truth.shape[:2]!=(4,2) or dry.shape!=truth[0].shape or not dry.size(-1)):
         raise ValueError("Missing paired predictions or source labels")
     result = {}
     mix = float(dry.double().square().sum())
     for j,role in enumerate(train.task.SOURCES):
-        if tuple(quieter[role])!=METHODS:
+        if tuple(quieter[role])!=methods:
             raise ValueError("Unmatched estimate order")
         energy = float(truth[j].double().square().sum())
         checks = {}
-        for k in METHODS:
+        for k in methods:
             full,muted = ordinary[k],quieter[role][k]
             if full.shape!=truth.shape or muted.shape!=truth.shape:
                 raise ValueError("Mismatched output geometry")
@@ -94,14 +94,14 @@ def responses(ordinary,quieter,truth,dry):
     return result
 
 
-def removal_summary(rows):
+def removal_summary(rows,*,methods=METHODS):
     """Report ratios of summed power for each removed source and each method."""
     import math
     result = {}
     for j,role in enumerate(train.task.SOURCES):
         cases = [cut["natural"]["removals"][role] for row in rows for cut in row["cuts"]]
         for one in cases:
-            if (tuple(one["methods"])!=METHODS or min(one["mix"],one["energy"])<0.
+            if (tuple(one["methods"])!=methods or min(one["mix"],one["energy"])<0.
                     or any(len(r["error"])!=4 or len(r["projection"])!=4 or min(r["error"])<0.
                            or not all(math.isfinite(x) for x in (*r["error"],*r["projection"]))
                            for r in one["methods"].values())):
@@ -110,7 +110,7 @@ def removal_summary(rows):
         total = math.fsum(v["energy"] for v in active)
         values = {}
         if total>0:
-            for k in METHODS:
+            for k in methods:
                 items = [v["methods"][k] for v in active]
                 error = [math.fsum(m["error"][i] for m in items)/total for i in range(4)]
                 ratio = math.fsum(m["projection"][j] for m in items)/total
@@ -120,13 +120,15 @@ def removal_summary(rows):
     return result
 
 
-def calculate(p,peers,nets,items,repeat):
+def calculate(p,peers,nets,items,repeat,*,methods=METHODS,evaluate=None):
+    if evaluate is None:
+        evaluate = score_batch
     expanded = len(items)==2*len(SINGLE)
     captures = {} if expanded else None
     cuts = [{},{}]
     for i,(j,name,example) in enumerate(items):
         raw = []
-        record, = score_batch(p,peers,nets,[example],repeat and i==0,
+        record, = evaluate(p,peers,nets,[example],repeat and i==0,
                               snapshots=raw if expanded else None)
         cuts[j][name] = record
         if expanded and (name=="natural" or name.endswith("_absent")):
@@ -139,7 +141,7 @@ def calculate(p,peers,nets,items,repeat):
                 x,t,removed[role] = captures[j,role+"_absent"]
                 if not torch.equal(dry-truth[index],x) or t[index].count_nonzero():
                     raise ArithmeticError("A mute did not remove exactly the specified source")
-            cuts[j]["natural"]["removals"] = responses(estimates,removed,truth,dry)
+            cuts[j]["natural"]["removals"] = responses(estimates,removed,truth,dry,methods=methods)
     return cuts
 
 

@@ -1515,3 +1515,36 @@ Check all three worker weight digests and the adapter digest together.
 Substituting the earlier release workers changes the estimates. Keep the
 inline sample assembly and check the complete stream against the fitted
 reference before measuring delivery time.
+
+## Sharing previous states between recurrent layers
+
+The complete graph accepts a single block of 128 stereo samples and
+the existing 15 states. It emits four aligned estimates and the next
+15 states. Input acquisition and embedded alignment total 255 samples
+at 44.1 kHz. There is no additional audio queue. Each callback still
+has 2.9025 ms to finish. The exchange adds 218,384 dense multiplies
+per hop to the complete graph. This count omits softmax, data movement
+and scheduling. Measure the whole callback on the target device.
+
+Use `stemgenrt.latent_exchange_export` with `--workers` and a new directory
+to export the three branches and native output filter. Verify every
+digest in the manifest as one set. The new worker graphs contain the
+learned projections. To run a block, bind each branch's ordinary inputs
+and two additional read-only state views in its manifest order.
+
+| Receiver | Previous local state indices | Shapes of borrowed layer-zero views |
+| --- | --- | --- |
+| Drums | 6, 10 | (1, 17, 80) and (1, 20, 96) |
+| Bass | 1, 10 | (1, 20, 96) and (1, 20, 96) |
+| Vocals | 1, 6 | (1, 20, 96) and (1, 17, 80) |
+
+Keep input and output state banks separate. Bind all three branches
+to the same input bank before dispatch. Use the same mixer samples for
+all three calls. After they finish, run the native band-state readout
+with the previous and current states and assemble the inline boundary
+sample once. Swap state banks only after all consumers finish. Reset
+both banks, the prior audio block and the filter on a new stream.
+Retain state during ordinary cuts and fades. The three graphs repeat
+key and value projection work to avoid a mid-call dependency. Compare
+the whole graph, all three branches together and the live reference
+including every returned state before qualifying a host.

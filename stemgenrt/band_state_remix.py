@@ -87,15 +87,15 @@ def last_layer(states):
     return torch.cat((main,*local),-1)
 
 
-def original(peers,x,states,*,export=False):
+def original(peers,x,states,*,export=False,exchange=None):
     """Match the returned state in both the many-hop and deployment paths."""
     before = last_layer(states)
     if export:
-        _,dry,estimates,after = source.original(peers,x,states,export=True)
+        _,dry,estimates,after = source.original(peers,x,states,export=True,exchange=exchange)
         now = last_layer(after).unsqueeze(1)
     else:
         _,dry,estimates,after,summary,local = source.original(
-            peers,x,states,return_memory=True,return_local=True)
+            peers,x,states,return_memory=True,return_local=True,exchange=exchange)
         now = torch.cat((*summary,*(v.flatten(2) for v in local)),-1)
     return torch.cat((before[:,None],now),1),dry,estimates,after
 
@@ -130,13 +130,13 @@ class BandStateRemix(base.StemAttentionRemix):
                             power_arm=power_rule(self.arm))
 
 
-def render(peers,adapter,x,states,*,export=False):
+def render(peers,adapter,x,states,*,export=False,exchange=None):
     """Synthesis coordinates for supervision, equivalence checks and inline assembly."""
     if not export:
         stream.check_state(peers,None,x,states[:13])
         if len(states)!=15:
             raise ValueError("Expected 13 original and two refinement states")
-    memory,dry,base,after = original(peers,x,states,export=export)
+    memory,dry,base,after = original(peers,x,states,export=export,exchange=exchange)
     y,history,context = adapter(dry,base,*states[13:],memory,export=export)
     if export:
         context = context.reshape(1,*SHAPES[1])
