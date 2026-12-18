@@ -108,6 +108,11 @@ class BlendTrial(paired.WorkerTrial):
         """Preserve the original objective unless the trial specifies another term."""
         return value, []
 
+    def optimize(self,group,opt,ema,peers,guard,step,value,y,ordinary,blended,terms):
+        """Compute the trial objective and advance the current model once."""
+        value,details=self.augment(value,y,ordinary,blended,step)
+        return value,self.advance(group,opt,value,ema,peers,guard),details
+
     def prepare_page(self, p, h, out, peers, page):
         return data.prepare(p, h, out, peers, page)
 
@@ -153,8 +158,8 @@ class BlendTrial(paired.WorkerTrial):
             extra=(1.-loss.CONSISTENCY)*direct+loss.CONSISTENCY*equivariance
             protection=focus.objective(y[6:],labels[...,core.WARM:],role)
             value=normal+loss.WEIGHT*extra+focus.WEIGHT*protection
-            value,details=self.augment(value,y,target[::2],truth[...,core.WARM:],step)
-            norms=self.advance(group,opt,value,ema[arm],peers,guard)
+            value,norms,details=self.optimize(group,opt,ema[arm],peers,guard,step,value,y,
+                target[::2],truth[...,core.WARM:],(natural,control,direct,equivariance,protection))
             stats=(value,natural,control,direct,equivariance,protection)
             values[arm]=[float(v.detach()) for v in stats]+norms+details
             del rows,stats,y,value,normal,natural,control,direct,equivariance,extra,protection

@@ -227,20 +227,22 @@ def predict(peers,rows,adapter=None,cues=None):
     return stream.combine(dry,[v[...,HOP:] for v in out])
 
 
-def prepare(p,peers,shard,*,capture_fn=capture,expand=None):
+def prepare(p,peers,shard,*,capture_fn=capture,expand=None,reader=None):
     require_cuda(p)
     if type(shard) is not int or not 0<=shard<SHARDS:
         raise ValueError("Unexpected shard")
     ids = range(shard*PER_SHARD,(shard+1)*PER_SHARD)
     songs = {r["id"]:r for r in p["fit_songs"]}
     tracks = base.corpus.tracks(p)
+    if reader is None:
+        reader = rhythm_frozen.read_song
     groups,media = defaultdict(list),{}
     for i in ids:
         groups[p["schedule"][i]["id"]].append(i)
     for key,indices in groups.items():
         require_cuda(p)
         row = songs[key]|dict(offsets=[p["schedule"][i]["offset"] for i in indices])
-        cuts = rhythm_frozen.read_song(p,tracks,row,LENGTH)
+        cuts = reader(p,tracks,row,LENGTH)
         for i,cut in zip(indices,cuts,strict=True):
             if row["artist"]!=p["schedule"][i]["artist"]:
                 raise ValueError("Incorrect excerpt address")
