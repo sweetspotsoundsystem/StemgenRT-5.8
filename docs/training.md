@@ -6037,8 +6037,14 @@ Use two passages from each of 213 held artists and all 106 pairings for
 cuts and fades. For solo and absent-stem tests take the first four
 artists from each collection in each panel. These 1,362 inputs include
 512 physical controls. Repeat the first artist and pair in each panel.
-Check the input and label hashes against earlier measurements. Score
-each method on the same batch. Report mean four-stem gain for active
+Check the input, label and release waveform hashes against the original
+recordings. Both screens score one stereo example at a time. Use the
+original 32,768-sample blocks from the first warm-up sample through
+the final zero hop. CUDA batch size and block boundaries can change
+floating-point predictions, especially on nearly silent estimates.
+The training crop still detaches warm-up at the original boundary.
+
+Report mean four-stem gain for active
 artists with 20,000 paired resamples. The subsets and the single
 training seed limit the conclusions.
 
@@ -6059,3 +6065,91 @@ mixer signal and the sum of the references, divided by four, is a
 lower bound on this error. The bound allows the entire mismatch to
 be split equally across the outputs. It says nothing about how much
 of the remaining error a causal estimator can recover.
+
+## Does a change in the mix reach the right output?
+
+A separator can reconstruct the input perfectly and still put a change
+in the wrong instrument. In this study each training update includes a
+physical intervention. Halve one reference stem and subtract the removed
+part from the original stereo mix. The other three references stay the
+same. Repeat for the other ordinary recording using a different stem.
+Process both new mixtures independently, starting from their own warm-up.
+
+The two arms have exactly the same examples. Their common loss uses
+the original two passages, a solo or mute and a fade or hard cut.
+Both also receive the two attenuated passages. Let `e` and `f` be the
+four signed stereo waveform errors on a passage and its quieter version.
+The additional quadratic cost distinguishes the arms.
+
+| Arm | Cost before normalization |
+| --- | --- |
+| `direct` | Half the sum of the squared errors on the two versions |
+| `response` | Half the squared difference between the error vectors |
+
+Both costs have the same diagonal coefficients. Subtracting the inner
+product between errors gives the response cost. A fixed bias common to
+both versions therefore contributes zero to this term. Changing the
+wrong instrument raises it even if the estimates still sum to the input.
+The common objective still measures the absolute error.
+
+Sum over the four outputs and average over stereo channels and samples.
+Divide by the power of the removed signal plus one tenth of the original
+mix power, floored at 1e-10. Set the additional cost to zero when the
+removed signal power is at most 1e-12 or the original stem power is
+at most 0.001 of mix power. Average over the two pairs and multiply
+by 0.20 before adding this term to the joint moving-fader loss.
+
+### Training and evaluation
+
+Use the same 140 steps, passage addresses, source checkpoints and
+holdouts as the recurrent screen. The first intervention cycles through
+Drums, Bass, Vocals and Other in that order. The second uses the source
+two positions ahead, wrapping around. Each stem changes 70 times,
+independently of the older mute and solo labels. No training intervention
+is selected by a prediction, an error or a held-out result.
+
+Both arms train all 7,866,572 worker parameters and the existing 35,736
+attention parameters. The workers include the analysis encoders, masks,
+local and global recurrences and the Drums waveform path. The analysis
+and synthesis windows remain fixed. Use a peak learning rate of 0.00006
+for all worker parameters and 0.0003 for the attention head. The ten-step
+ramp, cosine schedule, group clipping at 0.5, AdamW settings and final
+moving average with decay 0.95 match the earlier screen. Only the
+registered CUDA device may perform a fit or optimizer update.
+
+Write a complete, atomic recovery image every ten updates and on both
+sides of updates 2 and 71. At each replay point, keep the image from the
+previous step intact until two executions agree. Restore all module
+weights, moving averages, optimizer tensors, random states, sample
+identities and history for the second execution. Keep the hashes of the
+pre-step checkpoint and both results in the endpoint. Stop on a pause
+or loss of CUDA. Resume only on explicit authorization with the same
+registered source, data and runtime.
+
+```sh
+python -m stemgenrt.stem_response_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_response_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_response_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm response --destination "$NEW_GRAPH"
+```
+
+Compare the ordinary passages of 213 held artists, all 106 artist pairs
+and the fixed physical controls. The 256 full removals in the 512
+controls allow a separate response measurement. For every eligible
+removal, compare the change in all four predicted waveforms with the
+known removed signal. Report the response along the correct signal, the
+error on its own channel and the change in all three wrong outputs.
+Divide summed energy by summed removed-signal energy. Omit sources whose
+energy is at most 0.001 of mix energy or 1e-10. A missing observation has
+no reported ratio. The diagnostics reuse the same predictions and play
+no role in candidate selection.
+
+For a longer trial require at least 0.20 dB over the starting attention
+model and 0.05 dB over Direct on every panel. Both 95% paired intervals
+must exclude zero in the favorable direction. Also require a positive
+gain over the earlier recurrent model and the worker-summary model.
+Allow at most 0.05 dB loss per stem or transition and 0.10 dB loss per
+named or remaining-stem control against the start. Keep the independent
+hundredfold error criterion and full evaluation requirement. All four
+panels have been examined in earlier studies. Confirmation on new
+recordings and real-time device tests remain necessary.

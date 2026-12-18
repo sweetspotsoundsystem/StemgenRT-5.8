@@ -58,9 +58,8 @@ def compare_record(p,previous,record,key):
     if earlier["plan_sha256"]!=p["transfer_source"]["sha256"] or earlier["endpoints"]!=previous["endpoints"]:
         raise ValueError("Unexpected transfer sources")
     subset = [{k:old[k] for k in new} for new,old in zip(record["cuts"],earlier["cuts"],strict=True)]
-    # Predictions are computed in matched batches in this screen. The earlier
-    # single-example evaluation can differ slightly in its arithmetic.
-    study.compare(record,earlier|dict(cuts=subset),())
+    # Reproduce the release waveform as well as checking every measured energy.
+    study.compare(record,earlier|dict(cuts=subset),("release",))
     for a,b in zip(record["cuts"],subset,strict=True):
         for name,v in a.items():
             for portion in ("whole","first"):
@@ -84,21 +83,42 @@ def conservation_bound(dry,target):
     return (dry.double()-target.double().sum(1)).square().sum((-1,-2))*.25
 
 
+def playback_rows(peers,wave,truth,guard):
+    """Keep the release recording's batch size, flush and block boundaries.
+
+    The training crop deliberately splits the warm-up to truncate gradients.
+    Evaluation uses the original physical calls. Only the first three fields,
+    computed from the stereo waveform alone, enter any model.
+    """
+    if wave.size(0)!=1:
+        raise ValueError("Score one physical recording at a time")
+    return core.data._cache(peers,wave,truth,core.WARM,guard)[:3]
+
+
 def score_batch(p,peers,nets,examples,audit=False):
     train.require_cuda(p)
+    if len(examples)!=1:
+        raise ValueError("Score one physical recording at a time")
     heads,changed = nets
     wave,truth = (torch.stack(q).to(DEV) for q in zip(*examples,strict=True))
     if (wave.shape!=(len(examples),2,core.WARM+core.N) or truth.shape!=(len(examples),4,2,core.WARM+core.N)
-            or wave.dtype!=torch.float32 or truth.dtype!=torch.float32 or len(examples)>4):
-        raise ValueError("Expected up to four stereo sequences")
+            or wave.dtype!=torch.float32 or truth.dtype!=torch.float32):
+        raise ValueError("Expected one full stereo recording")
     guard = partial(train.require_cuda,p)
-    fixed = core.context(peers,wave,core.WARM,guard)
+    fixed = playback_rows(peers,wave,truth,guard)
     outputs = {k:core.refine(fixed,heads.get(k),k) for k in METHODS if k!="joint"}
-    outputs["joint"] = core.refine(core.context(changed.peers,wave,core.WARM,guard),heads["joint"],"joint")
+    outputs["joint"] = core.refine(playback_rows(changed.peers,wave,truth,guard),heads["joint"],"joint")
     target,dry = truth[...,core.WARM:],wave[...,core.WARM:]
     if audit:
         inline = changed.separate(wave[:1],block=32768)[...,core.WARM:]
         torch.testing.assert_close(inline,outputs["joint"][:1],atol=2.e-5,rtol=2.e-4)
+    return measurements(wave,dry,target,outputs,METHODS)
+
+
+def measurements(wave,dry,target,outputs,methods):
+    """Record the same physical references, waveform identities and unnormalized errors."""
+    if tuple(outputs)!=tuple(methods):
+        raise ValueError("Missing predictions or unexpected method order")
     for result in outputs.values():
         if (result.shape!=target.shape or result.device!=DEV or not torch.isfinite(result).all()
                 or not torch.equal(result[:,3],dry-((result[:,0]+result[:,1])+result[:,2]))):
@@ -113,7 +133,7 @@ def score_batch(p,peers,nets,examples,audit=False):
         return dict(mix=row[0][i],target=row[1][i],error={k:v[i] for k,v in row[2].items()})
     bounds = conservation_bound(dry,target).tolist()
     records = []
-    for i in range(len(examples)):
+    for i in range(wave.size(0)):
         one = slice(i,i+1)
         records.append(dict(conservation=bounds[i],input=data.base.digest([wave[one]]),aligned=data.base.digest([dry[one],target[one]]),
               outputs={k:data.base.digest([t[one]]) for k,t in outputs.items()},whole=at(whole,i),first=at(first,i)))
@@ -136,15 +156,13 @@ def transitions(material):
 
 def calculate(p,peers,nets,items,repeat):
     cuts = [{},{}]
-    for start in range(0,len(items),4):
-        chunk = items[start:start+4]
-        values = score_batch(p,peers,nets,[r[2] for r in chunk],repeat and start==0)
-        for (j,name,_),record in zip(chunk,values,strict=True):
-            cuts[j][name] = record
+    for i,(j,name,example) in enumerate(items):
+        record, = score_batch(p,peers,nets,[example],repeat and i==0)
+        cuts[j][name] = record
     return cuts
 
 
-def read_groups(p,h,out,previous,endpoint,launch=None):
+def read_groups(p,h,out,previous,endpoint,launch=None,*,methods=METHODS):
     groups,duos,files,repeated = {},{},{},{}
     tracks = data.base.corpus.tracks(p) if launch else None
     for panel in data.PANELS:
@@ -173,7 +191,7 @@ def read_groups(p,h,out,previous,endpoint,launch=None):
                 raise ValueError("Wrong panel, identity, measured views or cut count")
             for crop in rec["cuts"]:
                 for entry in crop.values():
-                    if tuple(entry["outputs"])!=METHODS or any(len(v)!=64 for v in entry["outputs"].values()):
+                    if tuple(entry["outputs"])!=methods or any(len(v)!=64 for v in entry["outputs"].values()):
                         raise ValueError("Missing outputs")
             compare_record(p,previous,rec,key)
             files[key] = sha(path)
@@ -201,29 +219,29 @@ def read_groups(p,h,out,previous,endpoint,launch=None):
     return groups,duos,files,repeated
 
 
-def music(panel,rows,view):
-    target,dry,errors = metrics.pooled(rows,view,"whole",METHODS)
+def music(panel,rows,view,*,methods=METHODS,controls=("workers","start","global","rotated","aligned")):
+    target,dry,errors = metrics.pooled(rows,view,"whole",methods)
     eligible = metrics.present(target,dry)
     use = metrics.weights(panel,rows,eligible)
     scores = metrics.output_changes(dry,errors)
     # Each estimate uses the same artist indices and the same normalization.
     # Compare stem differences before averaging to retain within-song correlation.
     ordinary = metrics.summary(scores.mean(2),use)
-    result = {name:dict(release=q) for name,q in zip(METHODS,ordinary,strict=True)}
-    for control in ("workers","start","global","rotated","aligned"):
-        difference = scores-scores[:,METHODS.index(control):METHODS.index(control)+1]
-        for arm,stat in zip(METHODS,metrics.summary(difference.mean(2),use),strict=True):
+    result = {name:dict(release=q) for name,q in zip(methods,ordinary,strict=True)}
+    for control in controls:
+        difference = scores-scores[:,methods.index(control):methods.index(control)+1]
+        for arm,stat in zip(methods,metrics.summary(difference.mean(2),use),strict=True):
             result[arm][control] = stat
-    for k,arm in enumerate(METHODS):
-        delta = scores[:,k]-scores[:,METHODS.index("start")]
+    for k,arm in enumerate(methods):
+        delta = scores[:,k]-scores[:,methods.index("start")]
         result[arm]["stems"] = dict(zip(metrics.ROLES,metrics.summary(delta,use),strict=True))
     return result
 
 
-def total_error(rows,view):
+def total_error(rows,view,*,methods=METHODS):
     """Unweighted total power, deliberately separate from the artist-level dB score."""
-    _,_,errors = metrics.pooled(rows,view,"whole",METHODS)
-    summed = dict(zip(METHODS,map(float,errors.sum((0,2))),strict=True))
+    _,_,errors = metrics.pooled(rows,view,"whole",methods)
+    summed = dict(zip(methods,map(float,errors.sum((0,2))),strict=True))
     minimum = sum(c[view]["conservation"] for row in rows for c in row["cuts"])
     if (not math.isfinite(minimum) or minimum<0. or min(summed.values())<=0.
             or minimum>min(summed.values())*(1.+1.e-5)+1.e-10):
@@ -267,18 +285,18 @@ def outcomes(groups,duos):
                 full_measurement_required=True,deployment_qualified=False)
 
 
-def receipt(p,h,out,launch=None):
+def receipt(p,h,out,launch=None,*,methods=METHODS,program=PROGRAM,decision=outcomes):
     endpoint = sha(out/"endpoint.json")
     anchor = p["frozen_result"]
-    if p["evaluation"]!=PROGRAM or sha(anchor["path"])!=anchor["sha256"]:
+    if p["evaluation"]!=program or sha(anchor["path"])!=anchor["sha256"]:
         raise ValueError("Changed panel or scoring recipe")
-    groups,duos,files,repeated = read_groups(p,h,out,read(anchor["path"]),endpoint,launch)
+    groups,duos,files,repeated = read_groups(p,h,out,read(anchor["path"]),endpoint,launch,methods=methods)
     count = sum(len(c) for q in (groups,duos) for rows in q.values() for row in rows for c in row["cuts"])
     replayed = sum(len(c) for q in (groups,duos) for rows in q.values() for c in rows[0]["cuts"])
     if count!=PHYSICAL or sha(out/"endpoint.json")!=endpoint:
         raise ArithmeticError("Missing measurements or altered weights")
     return dict(plan_sha256=h,endpoint_sha256=endpoint,files=files,repeats=repeated,
-          outcomes=outcomes(groups,duos),optimizer_updates=p["optimizer_updates"],
+          outcomes=decision(groups,duos),optimizer_updates=p["optimizer_updates"],
           repeated_updates=p["repeated_updates"],physical_inputs=count,transition_inputs=424,
           replayed_inputs=replayed,artists=213,artist_pairs=106,previous_measurements=count,
           full_stream_checks=len(repeated),device="cuda:0",exact_residual=True,host_qualified=False)
