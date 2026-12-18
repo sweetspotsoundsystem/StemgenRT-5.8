@@ -37,6 +37,12 @@ def _export_reference(model,destination):
 def load_fitted(p,folder,h,arm):
     """Recreate the selected final model for inference. No optimizer or data loading."""
     from . import checkpoint, stem_attention_remix_training as train
+    if "visits" in p:
+        from . import visit_remix_training as refreshed
+        if refreshed.reference is not train:
+            raise ValueError("Different live model in visit schedule")
+        refreshed.verify_recipe(p)
+        train = refreshed
     if (arm not in link.ARMS or p["schema"]!=link.SCHEMA or p["parent_hashes"]!=train.data.RELEASE
             or p["training"]!=train.TRAINING or p["objective"]["primary"]!="joint"):
         raise ValueError("Unknown model or mismatched method")

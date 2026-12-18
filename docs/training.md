@@ -5828,3 +5828,62 @@ is 255 samples at 44.1 kHz. The internal training tensors use
 synthesis coordinates. The reference export retains those coordinates
 for comparison only. Pairing the same physical samples after alignment
 gives the same waveform.
+
+## Fresh excerpts on repeated training visits
+
+The visit experiment tests whether the model benefits from a wider
+range of music at the same number of updates. It keeps the live
+cross-stem attention model, initialization, frozen workers, targets, moving
+fader loss, artist splits and validation program. Only the start
+times of training passages change.
+
+A fixed schedule covers 1,120 addresses across 175 songs by 70
+artists. Each address has four visits and keeps the same recording,
+view and donor index. The first visit always uses the original
+start. For later visits, `stemgenrt.live_visits` packs disjoint
+intervals on a 4,096-sample grid within the same recording. Exclude
+reserved intervals, earlier specialist inputs and the original
+passages, including their warmups. A deterministic hash distributes
+the available intervals across addresses. If there is no fresh
+interval for a slot, reuse its first passage.
+
+The registered schedule has 4,480 slots and 3,960 distinct
+recording and offset pairs. There are 520 fallbacks. Each slot
+provides one ordinary input and one controlled input. A transition
+uses both its source and donor offsets from the same visit. Mix
+them into **one stereo waveform** before separation. Each input
+has 88,064 warmup samples and 65,536 scored samples.
+
+### Cache and recovery
+
+Keep a single group of 280 pairs on the registered GPU at any
+time. Each of four shards has four visits of 140 updates. Record
+each cache's source shard, visit, offsets, donor offsets and
+feature hashes in ascending address order. A checkpoint binds the
+receipts through its last completed update. At the boundary between
+visits the next update loads the new cache. The preceding
+checkpoint still authenticates the earlier caches.
+
+The original fixed-cache trainer retains its four receipts and
+560 updates per shard. Training plans select the matching cache
+layout. A digest for one layout cannot resume a checkpoint of the
+other. Repeating the first visit to each shard should reproduce
+the original feature digests. The first 140 updates should match
+the fixed-cache run exactly.
+
+Use the registered CUDA device for every update and replay. Keep
+the last complete checkpoint if the GPU becomes unavailable. A
+resume uses the same command with the same authenticated plan
+and allocated records directory.
+
+```sh
+python -m stemgenrt.visit_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.visit_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.inline_output --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Evaluate the three final exponential moving averages on the same
+registered four panels. Check the first part of transitions, full
+passages, solos, mutes, fader changes, recovery and signal timing
+before considering a release change.

@@ -1427,3 +1427,20 @@ the expanded reference on the intended hardware. Also compare the
 rounded model with the original FP32 weights to quantify the audio
 change. Check callback deadlines including all workers and final
 assembly. The packed kernels do not support Apple silicon.
+
+## Deployment after refreshing training excerpts
+
+The shared inline exporter accepts both original and refreshed
+cross-stem attention training plans. Use the plan and endpoint belonging
+to the same run. The loader checks the training recipe and visit
+schedule. Export uses the final moving average without running any
+optimizer steps or reading source audio.
+
+The program receives one stereo output from the DJ mixer.
+All three workers share each block. The live graph still consumes
+128 samples per channel, carries 15 states and emits 128 samples
+per output channel. With 127 samples of alignment, signal delay
+including acquisition is 255 samples at 44.1 kHz (5.782 ms).
+Do not add a further queue or repeat the alignment. Measure the
+2.9025 ms block deadline on the intended host, including all
+worker coordination and final assembly.
