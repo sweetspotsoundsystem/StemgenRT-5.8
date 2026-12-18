@@ -6285,3 +6285,72 @@ over shared blending. Both comparisons need positive lower bounds. Also
 require positive gains over the previous worker, response and interlayer
 models. Allow at most 0.05 dB loss per stem or transition and 0.10 dB on
 each solo or mute control. Report total squared error separately.
+
+## Which stem should carry a strong frequency component?
+
+The assignment experiment compares a single new fit with the completed
+`separate` blend model. Both start from the same three frozen specialists
+and trained attention head. Every new fit trains the 7,902,308 parameters
+of the three workers and their correction together. At playback this is
+the same single-input model. The extra supervision only runs in training.
+
+Use all 2,240 updates of the separate-blend recipe above. The first update
+has no new term. Check its losses and the two gradient norms exactly against
+the saved control history. For subsequent steps add 0.75 times the following
+objective on the two original recordings and both complementary blends.
+The physical controls and exposed-source loss stay unchanged.
+
+1. Transform each estimate and each stereo reference with 1,024 and 4,096
+   sample sine windows, 75% overlap and zero padding at the edges. Scale the
+   one-sided coefficients to preserve squared waveform energy. Sum both
+   channel powers for each source.
+2. At each time and frequency choose the reference instrument carrying
+   more than half the source power. Ignore ties. Increase its confidence
+   linearly from zero at 50% to one at 90%. Weigh each frame according
+   to its weakest instrument's energy share across frequencies, from zero
+   when it is silent to full weight at 1%.
+3. Project each of the four estimated spectra onto the leading reference.
+   Use the real part of the complex stereo inner product divided by total
+   reference power with a small floor. Apply a softmax across the four
+   outputs with temperature 0.25. Compute a target distribution with the
+   same projection of the four references. This accounts for overlap,
+   correlated signals and polarity. A missing output can receive a gradient
+   even when its own predicted power is zero.
+4. Minimize the KL divergence from the target distribution to the estimated
+   distribution. Weight cells by the leading power, confidence and activity.
+   Normalize per passage and leading instrument with a floor equal to 1%
+   of total reference power. Average over instruments, recordings and scales.
+   The original waveform losses still supervise errors perpendicular to the
+   selected stereo direction.
+
+### Reproduction and recovery
+
+The plan includes `blend_source` with the path and SHA-256 of the previous
+plan. Bind the earlier recovery image, final endpoint, page receipts, five
+previews, result and 319 measurement files as inputs. The earlier optimizer
+and fitted weights serve as evidence. The candidate starts from the original
+initialization and uses its own CUDA optimizer.
+
+```bash
+python -m stemgenrt.stem_assignment_training fit \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_assignment_training score \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+```
+
+Use the registered GPU and environment. The recovery file binds the current
+data pages, network, AdamW state, moving average, random state and history.
+An explicitly resumed run checks those records before continuing. Restore
+and independently repeat updates 2, 141, 1,121 and 2,101 from the prior
+recovery image. Match all four replays, including the data transitions.
+The five previews never influence selection or training.
+
+Score all 1,362 stereo cases and check every common model waveform against
+the earlier result. In addition to the usual artist, transition and physical
+control checks, measure the passages where each instrument carries at least
+1% of the sum of all four reference energies. Require more than half of
+these passages to improve against each comparator in each panel, with at
+least 0.20 dB pooled improvement over starting attention and 0.05 dB over
+the matched separate-blend control. This passage-level condition does not
+require every instrument to play at the same instant. Report the hundredfold
+squared-error target separately from these screening criteria.
