@@ -1444,3 +1444,53 @@ including acquisition is 255 samples at 44.1 kHz (5.782 ms).
 Do not add a further queue or repeat the alignment. Measure the
 2.9025 ms block deadline on the intended host, including all
 worker coordination and final assembly.
+
+### Local worker projections in the current call
+
+Feed the stereo output of the mixer to `band_state_remix.StreamingRemix`
+or use the default ONNX graph from `stemgenrt.band_state_remix_export`.
+A call takes 128 samples per channel at 44.1 kHz. The graph already
+applies 127 samples of alignment. Total signal delay including input
+acquisition is **255 samples (5.782 ms)**. The call must complete every
+2.9025 ms. Host buffering, scheduling and device I/O need separate
+measurements. The reference graph uses training coordinates and is
+only for numerical comparisons.
+
+Keep the existing 15 state tensors in order. The final two tensors
+still contain 6,656 floats. Carry them across transitions and clear
+all states only when restarting the input stream. For a finite
+recording, append one zero block, discard the initial 127 samples
+and trim the output to the recording length.
+
+For the native path, use the same export command with `--native`
+and a fresh destination. Verify the endpoint, coefficient and worker
+hashes. Load the coefficients off the audio thread using
+`stemgenrt::band_state::Transfer::read` from
+`stemgenrt/band_state_transfer.h`. Keep the previous and current
+state banks through the call to `process_inline`. Supply the usual
+previous and current stereo blocks, estimates, spectral numerator
+tails, Drums waveform tail and previous and current global states.
+The final triplet before the output pointer contains only the
+**current** frequency-local states.
+
+| Worker | Global state | Global width | Local state | Local shape |
+| --- | ---: | ---: | ---: | ---: |
+| Drums | 2 | 192 | 1 | 20 × 96 |
+| Bass | 7 | 160 | 6 | 17 × 80 |
+| Vocals | 11 | 192 | 10 | 20 × 96 |
+
+Indices are zero-based. In each case pass the last layer, with the
+local vectors in band-major order. The local data are already part of
+the worker outputs. There is no extra state buffer, audio queue or
+fourth worker for Other.
+
+### Recurrent screen
+
+Use `recurrent_screen_export` for the screen checkpoints. It loads both
+the trained head and the recurrent weights for the joint arm, then
+exports one complete FP32 graph. A transfer-only payload applied to
+the original workers cannot reproduce a changed recurrent model. A
+native host also needs the matching worker weights. The live graph
+has 128 samples of input acquisition and 127 samples of alignment.
+At 44.1 kHz the 255 samples give 5.782 ms of signal delay. Verify
+the 2.9025 ms callback deadline separately on the intended hardware.

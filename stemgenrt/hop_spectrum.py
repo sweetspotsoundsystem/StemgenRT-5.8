@@ -32,6 +32,20 @@ def spread(x):
                       for v,w in zip(x.split(GROUPS,dim=2),WIDTHS,strict=True)],dim=2)
 
 
+def _amplitude(x):
+    """Use a zero subgradient for exact silence without changing any amplitude.
+
+    The argument is a nonnegative energy ratio. At exact zero the square
+    root derivative is singular, even when the incoming gradient is zero.
+    Replace the unused input before taking a square root. This matters when
+    training through the worker waveforms, including after a hard cut.
+    """
+    if not x.requires_grad or torch.jit.is_tracing():
+        return x.sqrt()
+    silent = x==0
+    return x.masked_fill(silent,1.).sqrt().masked_fill(silent,0.)
+
+
 def analyze(z,coordinates,pairs):
     """All normalizers use only one window of one stream.
 
@@ -58,12 +72,12 @@ def analyze(z,coordinates,pairs):
     frame = relative[:,:,None,:].expand(-1,-1,BANDS,-1)
     tilt = torch.log1p(total/(all_levels[:,:,None,:]+EPS))*.25
     fixed = coordinates.reshape(1,1,BANDS,3).expand(z.size(0),z.size(1),-1,-1)
-    features = torch.cat([density.sqrt(),local,phase_cues,frame.sqrt(),tilt,fixed],-1)
+    features = torch.cat([_amplitude(density),local,phase_cues,_amplitude(frame),tilt,fixed],-1)
     # Attenuate corrections to quiet foregrounds and to nearly isolated ones.
     others = (all_levels-levels).clamp_min(0.)
     receive = levels/(levels+.004*all_levels+EPS)
     mixed = others/(others+.06*all_levels+EPS)
-    return features, (receive*mixed)[...,:3].sqrt()
+    return features, _amplitude((receive*mixed)[...,:3])
 
 
 def transfer(z,weights,gate):

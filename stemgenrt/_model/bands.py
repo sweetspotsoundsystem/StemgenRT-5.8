@@ -100,7 +100,7 @@ class CausalBandBackbone(nn.Module):
             values.append(module(chunk.permute(0, 1, 3, 2, 4, 5).flatten(3)))
         return torch.cat(values, dim=2)
 
-    def temporal_context(self, encoded, local_hidden, global_hidden, *, return_memory=False):
+    def temporal_context(self, encoded, local_hidden, global_hidden, *, return_memory=False, return_local=False):
         batch, frames = encoded.shape[:2]
         bands = self.input_norm(F.silu(encoded) + self.band_identity)
         locals_out, globals_out = [], []
@@ -116,6 +116,12 @@ class CausalBandBackbone(nn.Module):
             locals_out.append(local_state)
             globals_out.append(global_state)
         result = bands, torch.cat(locals_out), torch.cat(globals_out), shared
+        # The two sequences are the final layer's existing GRU outputs.
+        # Single-hop deployments obtain these vectors from the next state.
+        if return_local:
+            if not return_memory:
+                raise ValueError("Local sequences require the matching global sequences")
+            return (*result, memory, temporal)
         return (*result, memory) if return_memory else result
 
     def decode_masks(self, bands):
