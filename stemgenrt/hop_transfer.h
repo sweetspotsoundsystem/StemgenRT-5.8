@@ -236,7 +236,8 @@ class Transfer {
 
   // Optional per-call gains and biases, first before neighboring bands
   // and again between temporal mixing and the wider frequency layer.
-  void weights(const float* mod) noexcept {
+  template<class Refine>
+  void weights(const float* mod, Refine refine) noexcept {
     const float* first = blob_.data();
     const float* adjacent = first + 33 * channels;
     const float* temporal = adjacent + 73 * channels;
@@ -260,6 +261,7 @@ class Transfer {
       dense<2>(merge, {center, joint}, merged_.data()+i, center);
     }
     if (mod) modulate(merged_.data(), mod + 2*channels);
+    refine(features_.data(), merged_.data());
     slide(past, 6*stride, current_.data(), stride);
     for (int g = 0; g < bands; ++g) {
       auto read = [this](int i) -> const float* {
@@ -462,6 +464,16 @@ class Transfer {
   void with_waveform(const float* dry, const float* audio, const std::array<const float*,3>& stems,
                      const std::array<const float*,3>& tails, float* output, const float* mod,
                      Function waveform) noexcept {
+    with_updates(dry, audio, stems, tails, output, mod, waveform,
+                 [](const float*, float*) noexcept {});
+  }
+
+  // Optional same-band refinement between the temporal and frequency layers.
+  // The callback sees only the current features and the causal hidden vectors.
+  template<class Function, class Refine>
+  void with_updates(const float* dry, const float* audio, const std::array<const float*,3>& stems,
+                    const std::array<const float*,3>& tails, float* output, const float* mod,
+                    Function waveform, Refine refine) noexcept {
     for (int i = 0; i < inputs; ++i) {
       for (int k = 0; k < 3; ++k) {
         emitted_[k*inputs+i] = stems[k][i];
@@ -472,7 +484,7 @@ class Transfer {
     }
     const float gain = spectra();
     analyze();
-    weights(mod);
+    weights(mod, refine);
     transfer();
     const float* detail = waveform(state_, emitted_, pending_, gain, gate_);
     for (int k = 0; k < 3; ++k) {

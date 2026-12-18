@@ -5726,3 +5726,105 @@ The default graph consumes and emits 128 samples per channel with
 127 samples of alignment, for 255 samples including acquisition at
 44.1 kHz. Raw internal waveform measurements use 128 samples of
 alignment. Trim the respective prefixes to compare the same signal.
+
+## Cross-stem attention for one live stereo signal
+
+The [DeFormer paper](https://arxiv.org/abs/2612.27220) studies how
+interactions between latent instrument estimates affect source
+separation. This experiment tests a small, independent implementation
+with the existing released workers and four output stems. It uses
+the same training examples and targets as the preceding live
+experiments. No external weights, teacher or additional labels enter
+training.
+
+### Current-band comparison
+
+The separator receives the left and right channels of a single mixed
+signal. Drums, Bass and Vocals process each block in parallel. Their
+latest estimates and the remaining signal give four estimates in
+each of 32 frequency bands. The shared encoder sees six previous
+feature frames and the current frame. Its 24 contextual features
+include the relative phases of the stereo estimates.
+
+Each stem has its own projection. Append that estimate's band energy
+share, log power, side fraction and total energy share to the context.
+For the three workers, add an independent projection of the last
+global recurrent layer and its change since the previous block. Other
+uses the residual features directly. There is no fourth worker.
+
+In each band, split the 16 outputs per stem into a four-value query,
+a four-value key and an eight-value message. Normalize each query
+and key by the square root of one plus its mean square. Divide the
+pairwise dot products by two. A fifth score of zero supplies a choice
+that contributes no message. Apply softmax across these options and
+add the weighted messages to each receiver's own message. The
+messages and the final projected change each use a hyperbolic
+tangent. A 32-to-24 projection adds that change to the common band
+features before the wider frequency layer. The existing complex
+transfer, foreground limits and exact residual assembly follow.
+
+### Controls
+
+* **Joint** allows each receiver to select all four estimates and
+  the zero option. The foreground power limit is twice the original
+  power. The distance to the input cannot increase beyond the
+  existing numerical tolerance.
+* **Local** permits each receiver to select its own message and the
+  zero option. The shared encoder and final projection are unchanged.
+  This isolates communication through the attention weights while
+  preserving the same number of parameters and the same power limits.
+* **Strict** uses the Joint attention pattern with the original
+  foreground power as its ceiling.
+
+The primary comparison evaluates Joint against both Local and the
+released separator. The Joint versus Strict comparison measures the
+effect of the power ceiling. Score all four panels with the same
+artist pairs, fades, cuts, isolated stems and absent stems. Report
+the commercial subset separately. The architecture contains 31,384
+trainable parameters and adds 486,400 dense multiply-accumulates per
+hop, counting both attention products. This count excludes transforms,
+normalization, nonlinear operations, scheduling and memory movement.
+
+### Checking which messages matter
+
+For diagnostic inference only, construct `RoutingProbe` from
+`stem_attention_remix_evaluation` using a frozen Joint adapter.
+This copies its coefficients and leaves the trained model unchanged.
+All probes keep the original direct path for each stem.
+
+* `equal` assigns 0.2 to each of the four messages and the zero option.
+* `flat_cross` keeps each receiver's own and zero weights, then divides
+  the remaining probability equally among the other three stems.
+* `drop_cross` keeps the own weight and sends the other three messages
+  to zero without renormalizing.
+
+Use the same input features, worker states and history for each
+comparison. These interventions test sensitivity of fixed weights.
+The separately trained Local control tests whether learning the
+cross-stem connections improves quality.
+
+### Training, recovery and export
+
+Use the registered CUDA device for every fit, replay and optimizer
+update. Verify the original plan digest, data and source bindings
+before an authorized resume. Recover the last complete checkpoint
+with optimizer, moving average, random state and input position.
+A device failure ends training. Keep the same initialization seed,
+1,120 ordinary inputs, 280 solos, 280 mutes, 280 cuts, 280 fades and
+moving-fader objective in all three variants. Train 2,240 steps per
+variant and replay steps 2 and 1,121. Only the final moving average
+enters evaluation.
+
+```sh
+python -m stemgenrt.stem_attention_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_attention_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_attention_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+The public streaming module, default ONNX export and inline C++ path
+use 127 samples of alignment. Including acquisition, signal delay
+is 255 samples at 44.1 kHz. The internal training tensors use
+synthesis coordinates. The reference export retains those coordinates
+for comparison only. Pairing the same physical samples after alignment
+gives the same waveform.
