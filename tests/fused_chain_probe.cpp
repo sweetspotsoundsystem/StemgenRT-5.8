@@ -8,10 +8,41 @@
 #include <string>
 #include <thread>
 
+#if defined(_WIN32)
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#endif
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+
+// Only the baseline build may query the CPU before using the SIMD build.
+static bool packed_capable() {
+    int regs[4]{};
+    __cpuidex(regs,0,0);
+    if(regs[0]<7)return false;
+    __cpuidex(regs,1,0);
+    constexpr int need=(1<<12)|(1<<27)|(1<<28)|(1<<29); // FMA, OSXSAVE, AVX, F16C
+    if((regs[2]&need)!=need || (_xgetbv(0)&6)!=6)return false;
+    __cpuidex(regs,7,0);
+    return (regs[1]&(1<<5))!=0; // AVX2
+}
+#endif
+
 using namespace stemgenrt::fused;
 
 int main(int argc,char** argv) {
     try {
+#if defined(_MSC_VER) && defined(_M_X64)
+        if(argc==2 && std::string_view(argv[1])=="features"){
+            std::cout<<(packed_capable()?"packed":"portable");
+            return 0;
+        }
+#endif
+#if defined(_WIN32)
+        check(_setmode(_fileno(stdin),_O_BINARY)!=-1 &&
+              _setmode(_fileno(stdout),_O_BINARY)!=-1,"Binary pipes required");
+#endif
         check(argc==5,"Expected workers, correction, precision and block count");
         std::ifstream weights(argv[1],std::ios::binary), transfer(argv[2],std::ios::binary);
         const int n=std::stoi(argv[4]);

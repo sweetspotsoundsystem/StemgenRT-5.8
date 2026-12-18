@@ -26,7 +26,11 @@
 #include <type_traits>
 #include <vector>
 
-#if defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)
+// MSVC's /arch:AVX2 defines __AVX2__ without defining the GCC feature
+// macros for FMA and F16C. Select the same intrinsics for native x64 MSVC.
+// As with GCC and Clang, deploy this build only on compatible processors.
+#if defined(__AVX2__) && ((defined(__FMA__) && defined(__F16C__)) || \
+    (defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)))
 #define STEMGENRT_WORKER_AVX 1
 #include <immintrin.h>
 #endif
@@ -131,7 +135,9 @@ struct Affine {
                 if(bits==32)full[offset]=a;
                 else if(bits==16){
                     check(std::abs(a)<=65504.f,"Weight exceeds binary16");
-                    half[offset]=_cvtss_sh(a,_MM_FROUND_TO_NEAREST_INT|_MM_FROUND_NO_EXC);
+                    const auto packed=_mm_cvtps_ph(_mm_set_ss(a),
+                        _MM_FROUND_TO_NEAREST_INT);
+                    half[offset]=static_cast<std::uint16_t>(_mm_extract_epi16(packed,0));
                 }else{
                     const float z=std::round(a/scales[j]);
                     check(std::abs(z)<=127.f,"Weight exceeds scale");
@@ -265,10 +271,22 @@ extern "C" __m256 _ZGVdN8v_expf(__m256);
 extern "C" __m256 _ZGVdN8v_tanhf(__m256);
 extern "C" __m256 _ZGVdN8v_log1pf(__m256);
 #define STEMGENRT_WORKER_PACKED_MATH 1
+inline __m256 packed_exp(__m256 x) noexcept {return _ZGVdN8v_expf(x);}
+inline __m256 packed_tanh(__m256 x) noexcept {return _ZGVdN8v_tanhf(x);}
+inline __m256 packed_log1p(__m256 x) noexcept {return _ZGVdN8v_log1pf(x);}
+#elif defined(STEMGENRT_WORKER_AVX) && defined(STEMGENRT_MSVC_MATH) && \
+      defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)
+// Optional x64 MSVC vector math. No change to the FP32 state or weight format.
+#define STEMGENRT_WORKER_PACKED_MATH 1
+inline __m256 packed_exp(__m256 x) noexcept {return _mm256_exp_ps(x);}
+inline __m256 packed_tanh(__m256 x) noexcept {return _mm256_tanh_ps(x);}
+inline __m256 packed_log1p(__m256 x) noexcept {return _mm256_log1p_ps(x);}
+#endif
+#ifdef STEMGENRT_WORKER_PACKED_MATH
 inline __m256 gate8(__m256 x) noexcept {
     auto one=_mm256_set1_ps(1.f);
     const auto neg=_mm256_sub_ps(_mm256_setzero_ps(),x);
-    return _mm256_div_ps(one,_mm256_add_ps(one,_ZGVdN8v_expf(neg)));
+    return _mm256_div_ps(one,_mm256_add_ps(one,packed_exp(neg)));
 }
 #endif
 
@@ -313,7 +331,7 @@ struct Recurrence {
                 const auto load=[](const float* f){return _mm256_loadu_ps(f);};
                 const auto r=gate8(_mm256_add_ps(load(a+i),load(b+i)));
                 const auto z=gate8(_mm256_add_ps(load(a+width+i),load(b+width+i)));
-                const auto v=_ZGVdN8v_tanhf(_mm256_add_ps(load(a+2*width+i),_mm256_mul_ps(r,load(b+2*width+i))));
+                const auto v=packed_tanh(_mm256_add_ps(load(a+2*width+i),_mm256_mul_ps(r,load(b+2*width+i))));
                 const int j=row*width+i;
                 _mm256_storeu_ps(result+j,_mm256_add_ps(v,_mm256_mul_ps(z,_mm256_sub_ps(load(old+j),v))));
             }
@@ -448,7 +466,7 @@ struct Worker {
                 const auto pairs=_mm256_hadd_ps(_mm256_mul_ps(u,u),_mm256_mul_ps(v,v));
                 const auto power=_mm256_permutevar8x32_ps(pairs,perm);
                 auto z=_mm256_div_ps(_mm256_sqrt_ps(_mm256_add_ps(power,tiny)),den0);
-                _mm256_storeu_ps(level.data()+j,_ZGVdN8v_log1pf(z));
+                _mm256_storeu_ps(level.data()+j,packed_log1p(z));
             }
             for(int j=4096;j<4098;++j)level[j]=amplitude(long_freq.data()+j*2,norm0);
 #else
@@ -534,7 +552,7 @@ struct Worker {
             wave_gate(shared.data(),gates.data());
 #ifdef STEMGENRT_WORKER_PACKED_MATH
             for(int i=0;i<256;i+=8){
-                const auto u=_ZGVdN8v_tanhf(_mm256_loadu_ps(basis.data()+i));
+                const auto u=packed_tanh(_mm256_loadu_ps(basis.data()+i));
                 const auto v=gate8(_mm256_loadu_ps(gates.data()+i));
                 _mm256_storeu_ps(basis.data()+i,_mm256_mul_ps(u,v));
             }

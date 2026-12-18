@@ -113,7 +113,8 @@ class BalanceTrial(blends.BlendTrial):
             match_step(row, control_history(p)[0])
         return row
 
-    def optimize(self, group, opt, ema, peers, guard, step, value, y, ordinary, blended, terms):
+    def optimize(self, group, opt, ema, peers, guard, step, value, y, ordinary, blended, terms,
+                 *, extra_music=None):
         """Separate the two derivatives before the existing group clipping and AdamW."""
         if (tuple(group) != task.GROUPS or y.device != DEV or value.device != DEV
                 or any(t.device != DEV or not t.requires_grad or t.grad is not None for t in group.parameters())):
@@ -122,10 +123,18 @@ class BalanceTrial(blends.BlendTrial):
         total, dominant = earlier.assignment_term(value, y, ordinary, blended, step)
         details = [float(dominant.detach())]
         if step == 1:
+            if extra_music is not None:
+                raise ValueError("The first update must use only the control inputs")
             norms = self.advance(group, opt, total, ema, peers, guard)
             return total, norms, details + [0.] * task.LOG_WIDTH
 
         music, edits = task.objectives(*terms, dominant)
+        if extra_music is not None:
+            if (extra_music.device != DEV or extra_music.shape or not extra_music.requires_grad
+                    or extra_music.dtype != total.dtype):
+                raise ValueError("Expected a differentiable scalar on the training GPU")
+            total = total + extra_music
+            music = music + extra_music
         if (not torch.isfinite(total) or not torch.isclose(music + edits, total, rtol=1.e-5, atol=1.e-6)):
             raise ArithmeticError("Music and physical terms do not reproduce the original loss")
         groups = [tuple(net.parameters()) for net in group.values()]

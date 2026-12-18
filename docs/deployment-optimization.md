@@ -1636,3 +1636,32 @@ The host receives one block of 128 samples per channel at 44.1 kHz. A
 delay, or 5.782 ms. The separate service deadline is 2.9025 ms per call.
 Measure complete callbacks including worker wake-up and synchronization
 on the intended device before considering any build ready for performance.
+
+### Packed inference on Windows
+
+Use an x64 Native Tools command prompt for Visual Studio 2022. The portable
+build uses FP32 coefficients. Build a second executable with `/arch:AVX2`
+for 32, 16 or 8 bit matrix storage. This version also requires FMA, F16C
+and operating system support for the YMM registers. Check these features
+from a baseline process before running the optimized binary. The host
+must dispatch to a compatible build before calling the separator.
+
+```bat
+cl /nologo /std:c++20 /EHsc /O2 /fp:precise /permissive- /utf-8 /MT /Istemgenrt tests\fused_chain_probe.cpp /Feportable.exe
+portable.exe features
+```
+
+If the result is `packed`, the same command with `/arch:AVX2` and
+`/Fevector.exe` builds the packed test program. Add
+`/DSTEMGENRT_MSVC_MATH` to use the MSVC vector versions of exp, tanh
+and log1p. The optional math library can change floating-point rounding.
+Run the following in the repository to exercise all three builds on a compatible x64 machine.
+
+```bat
+python scripts\run_cpu_tests.py -q tests\test_fused_specialists.py
+```
+
+The probe reads and writes binary audio. It checks the serial and parallel
+interfaces against each other, checks reset behavior, and returns all four
+stems and the final states. It uses no audio device. A passing test does
+not qualify the scheduling or deadline performance of a plug-in.
