@@ -9,6 +9,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from . import adaptive_remix as remix
+from .hop_spectrum import _amplitude
 from . import specialist_exchange as link, specialist_exchange_stream as stream
 from ._model.dsp import overlap_frames
 from .band_export import _IRFFT1024
@@ -60,7 +61,7 @@ def cap_preview(current,provisional):
     """Limit each hop jointly. This does not bound individual peaks."""
     reference = current.square().sum((-1,-2,-3),keepdim=True)
     energy = provisional.square().sum((-1,-2,-3),keepdim=True)
-    ratio = torch.sqrt(reference/energy.clamp_min(1.e-12))
+    ratio = _amplitude(reference/energy.clamp_min(1.e-12))
     return provisional*ratio.clamp_max(MAX_PREVIEW)
 
 
@@ -176,9 +177,9 @@ def sample_halves(child,frames,previous,*,export=False):
     return signal[:,0],ahead[:,0],tail
 
 
-def original(peers,x,states,*,export=False,return_memory=False):
+def original(peers,x,states,*,export=False,return_memory=False,return_local=False):
     bands,spectrum,wave,later,*memory = stream.analyze(
-        peers,x,states,export=export,return_memory=return_memory)
+        peers,x,states,export=export,return_memory=return_memory,return_local=return_local)
     outputs,details,tails = [],[],[]
     for i,(key,slot) in enumerate(zip(SOURCES,(3,8,12),strict=True)):
         child = peers[key]

@@ -7,6 +7,7 @@ from . import hop_remix, lowband_remix, worker_remix, hybrid_remix
 from . import hop_remix_export, lowband_remix_export, worker_remix_export, hybrid_remix_export
 from . import atom_inline, atom_remix, atom_remix_export
 from . import stem_attention_remix, stem_attention_remix_export
+from . import band_state_remix, band_state_remix_export
 from .peer_readout_training import read,sha
 from .specialist_exchange_export import export_adapter
 
@@ -16,6 +17,8 @@ FAMILIES = ((hop_remix,hop_remix_export),(lowband_remix,lowband_remix_export),
 
 def export_inline(model, destination):
     """Keep the 15 state slots intact. The host must consume every returned block as-is."""
+    if type(model) is band_state_remix.StreamingRemix:
+        return band_state_remix_export.export_fp32(model,destination)
     if type(model) is stem_attention_remix.StreamingRemix:
         return stem_attention_remix_export.export_fp32(model,destination)
     if type(model) is atom_remix.StreamingRemix:
@@ -65,7 +68,8 @@ def main():
             or plan != read(args.plan)):
         raise ValueError("Mismatched plan or endpoint")
     for family,api in (*FAMILIES,(atom_remix,atom_remix_export),
-                       (stem_attention_remix,stem_attention_remix_export)):
+                       (stem_attention_remix,stem_attention_remix_export),
+                       (band_state_remix,band_state_remix_export)):
         if plan["schema"]==family.SCHEMA and args.arm in family.ARMS:
             model = api.load_fitted(plan,folder,args.sha256,args.arm).eval()
             break

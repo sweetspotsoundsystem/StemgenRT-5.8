@@ -17,7 +17,7 @@ LEAD = (model.HISTORY+1)*H
 PRE = LEAD+H
 
 
-def _cache(peers,dry,truth,start,guard):
+def _cache(peers,dry,truth,start,guard,*,summaries=model.original):
     """Cache 8 preceding output hops and the corresponding worker observations."""
     n,b = dry.size(-1),dry.size(0)
     if (dry.shape!=(b,2,n) or truth.shape!=(b,4,2,n) or b<1 or n%H
@@ -29,7 +29,7 @@ def _cache(peers,dry,truth,start,guard):
     memory,outputs = [],[]
     for left in range(0,n+H,base.BLOCK):
         guard()
-        values,aligned,out,state = model.original(peers,padded[...,left:left+base.BLOCK],state)
+        values,aligned,out,state = summaries(peers,padded[...,left:left+base.BLOCK],state)
         # This call emits audio from left-H. Retain the matching GRU outputs
         # from this call, skipping the preceding hidden state at index zero.
         skip = max(0,start-PRE+H-left)
@@ -41,9 +41,9 @@ def _cache(peers,dry,truth,start,guard):
             *(t.clone(memory_format=torch.contiguous_format) for t in kept))
 
 
-def check(rows,batch,samples):
+def check(rows,batch,samples,*,memory_size=model.VALUES):
     size = samples+PRE
-    shapes = [(batch,size//H,model.VALUES),(batch,model.source.INPUTS,2,size),
+    shapes = [(batch,size//H,memory_size),(batch,model.source.INPUTS,2,size),
               (batch,2,size),(batch,2,samples),(batch,4,2,samples)]
     if (batch<1 or samples<=0 or samples%H or len(rows)!=5 or any(
             x.shape!=shape or x.dtype!=torch.float32 or x.device!=DEVICE or not x.is_contiguous()
@@ -54,7 +54,7 @@ def check(rows,batch,samples):
     if not torch.equal(extended[...,PRE:],dry):
         raise ArithmeticError("Incorrect alignment of the measured interval")
     if memory.abs().amax()>1.00001:
-        raise ArithmeticError("Unexpected global GRU output")
+        raise ArithmeticError("Unexpected worker GRU output")
     a,b,v,r = original[:,:4].unbind(1)
     if not torch.equal(r,extended-((a+b)+v)):
         raise ArithmeticError("Incorrect reference residual")

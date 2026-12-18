@@ -5887,3 +5887,175 @@ Evaluate the three final exponential moving averages on the same
 registered four panels. Check the first part of transitions, full
 passages, solos, mutes, fader changes, recovery and signal timing
 before considering a release change.
+
+## Frequency-specific worker states in a live stereo mix
+
+The next section describes the full frozen-worker protocol supported
+by `band_state_remix_training`. The active short comparison uses
+`recurrent_screen_training`, described under joint recurrent training
+below. Each procedure has its own plan and checkpoint format.
+
+The cross-stem attention model already projects the global states
+of the Drums, Bass and Vocals workers. This experiment also reads the
+last layer of their local GRUs. These states describe narrower parts
+of the spectrum and arrive in the same call as the estimates. No new
+network processes the input signal.
+
+### Band alignment
+
+Use one bias-free linear projection per worker, shared by its bands.
+Drums and Vocals each have 20 vectors of length 96. Bass has 17 of
+length 80. Each projection returns 16 values. Add a weighted average
+of these values to the matching global worker projection before
+computing queries, keys and messages. Initialize all three local
+projections to zero. Other still uses the residual estimate.
+
+The correction uses a 512-point Fourier transform and the workers
+use 1,024 points. For each correction bin `k`, count the worker bin
+`2k` twice and its two neighbors once. Skip negative frequencies.
+Sum these counts over the bins in each correction band, group them
+by worker band and normalize each row to sum to one. These fixed
+maps route the current local state. Its previous value is unused.
+
+* **Joint** aligns each local projection with its output frequencies.
+* **Local** is the rotated control. It shifts each of the same three
+  maps by 16 rows, half of the 32 output bands. This permutation
+  preserves all projected values and their total energy. Both arms
+  can use all four messages, including communication across stems.
+  Both cap foreground power at twice its original value.
+* **Strict** uses the Joint maps and caps foreground power at its
+  original value.
+
+The three arms have 35,736 trainable parameters each. The refinement
+uses 598,784 dense multiply-accumulates per hop including 83,200 in
+the local projections and 29,184 for dense routing. The native
+implementation skips zero routing coefficients. The counts exclude
+transforms, activations, normalization and state management.
+
+Keep the repeated schedule of 1,120 ordinary training inputs, the
+same 175 recordings, initialization seed, targets, fader objective,
+four development panels and final moving average. Frozen worker
+features now include 5,200 additional FP32 values per call. A cache
+of 280 pairs with 520 calls per input uses 6,056,960,000 more bytes
+on the GPU. The cache is for training only.
+
+### Training and checking the comparison
+
+Use the registered CUDA device for all 2,240 updates in each arm,
+including the separate reproducibility checks at steps 2 and 1,121.
+Verify the plan, source, checkpoint and data hashes before an
+authorized recovery. Resume from the last complete checkpoint with
+the same optimizer state, data position, moving averages and random
+state. Stop if the registered GPU becomes unavailable.
+
+```sh
+python -m stemgenrt.band_state_remix_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.band_state_remix_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.band_state_remix_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+Compare Joint with the rotated control, the unmodified release and
+the earlier cross-stem attention model trained on these same input
+excerpts without the local projections. Check solos, mutes, fades
+and cuts in addition to ordinary separation. A gain against rotated
+routing alone is insufficient to justify adding the projections.
+
+For diagnostics, `band_state_remix_evaluation.StateProbe` copies a
+frozen Joint adapter. Use `no_local` to remove all three local terms,
+`pooled` to average each worker's terms over its 32 output bands, or
+`rotated` to shift the terms by 16 bands. The `no_drums`, `no_bass`
+and `no_vocals` probes remove one local term at a time. Every probe
+retains the global projections, worker estimates and attention
+weights learned during training. The attention probabilities can
+change with the features. Probes measure dependence on a feature
+with fixed weights. Use the separately fitted rotated control to
+test how much a network can compensate during training.
+
+## Joint recurrent training at fixed stereo latency
+
+This screen tests two separate questions. Does the current band state of
+each worker help? Does adapting the three workers together improve what
+the four outputs can recover? Use a single stereo mixer output throughout.
+All four candidates start from the same trained per-band attention head.
+The new local projections start at zero, preserving its initial estimates.
+
+| Arm | Information supplied to attention | Trainable parameters |
+| --- | --- | --- |
+| `global` | Global worker observations, local values zeroed | Attention head |
+| `rotated` | Global and local, shifted by 16 output bands | Head and local projections |
+| `aligned` | Global and local, routed by physical frequency | Head and local projections |
+| `joint` | Same aligned observations | Same head and all 12 existing worker GRUs |
+
+Each worker has two local and two global GRUs. In the joint arm, all
+four reference waveforms contribute to the same loss. Gradients can
+change the workers as well as the final estimates. The other three
+arms reuse frozen recurrent features within an update. The encoders,
+mask decoders and waveform synthesis weights remain fixed. The joint
+arm recomputes its own history every update. Warm-up is detached and
+the last 520 hops retain gradients, including the eight preceding hops
+needed for the refinement. No frames from a future call enter inference.
+
+The spectral features and the preview energy limit use exact square
+roots in the forward pass. During recurrent training a ratio of exactly zero has a zero
+subgradient. This avoids an undefined derivative on silence, hard cuts
+and empty frequency bands while retaining the original gain for quiet
+signals. Inference performs no extra calculation.
+
+### Training and recovery
+
+Use page 1 of the visit schedule, the second visit to the first shard.
+It covers 109 songs by all 70 training artists. Each of 140 updates
+contains two ordinary passages, a mute or solo of the first, and one
+fade or cut involving the second. A transition is mixed into a stereo
+waveform before separation. Use the existing joint objective with its
+moving-fader penalties, identical examples, order and head learning
+rates in every arm. The head peaks at 0.0003. The recurrent weights
+peak at 0.00006. Both rates ramp for ten steps and follow a cosine to
+one tenth of peak. Clip the norm of each trainable group at 0.5. Use
+the final moving average with decay 0.95.
+
+The screen requires its own registered plan and the recorded release
+workers, worker-state reference, starting attention checkpoint, visit
+schedule and bound recordings. Training and scoring require the named
+CUDA device. Replay updates 2 and 71 from independent reloads. Compare
+the full model and optimizer state, random state and history. Save
+atomic recovery snapshots every ten steps and at the replay boundaries.
+Only an authorized recovery can resume the exact same run. Stop on a
+pause or loss of CUDA.
+
+```sh
+python -m stemgenrt.recurrent_screen_training fit --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.recurrent_screen_training score --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.recurrent_screen_export --plan "$PLAN" --sha256 "$DIGEST" \
+  --endpoint-sha256 "$ENDPOINT" --arm joint --destination "$NEW_GRAPH"
+```
+
+### What qualifies for a longer trial
+
+Use two passages from each of 213 held artists and all 106 pairings for
+cuts and fades. For solo and absent-stem tests take the first four
+artists from each collection in each panel. These 1,362 inputs include
+512 physical controls. Repeat the first artist and pair in each panel.
+Check the input and label hashes against earlier measurements. Score
+each method on the same batch. Report mean four-stem gain for active
+artists with 20,000 paired resamples. The subsets and the single
+training seed limit the conclusions.
+
+In each panel, require at least 0.20 dB over the starting model and
+0.05 dB over the same aligned model with frozen workers. Both lower
+confidence bounds must be positive. Also require a positive gain over
+the worker-state reference. Allow at most 0.05 dB loss on any one
+stem or transition type, and 0.10 dB loss on any of the named or
+remaining-stem control measurements against the starting model.
+Passing the screen calls for a full evaluation. It cannot qualify
+a model for deployment.
+
+Report a separate stretch goal on the sum of squared errors across
+the four outputs and all ordinary passages. A ratio of 0.01 to the
+starting model is a 100-fold error reduction, or 20 dB. For outputs
+that sum to the mixer signal, the squared difference between the
+mixer signal and the sum of the references, divided by four, is a
+lower bound on this error. The bound allows the entire mismatch to
+be split equally across the outputs. It says nothing about how much
+of the remaining error a causal estimator can recover.

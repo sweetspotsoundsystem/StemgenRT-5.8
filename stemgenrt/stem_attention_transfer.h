@@ -111,7 +111,7 @@ class Transfer : private live::Transfer {
   }
 
   void attend(const Triplet& previous, const Triplet& current,
-              const float* features, float* hidden) const noexcept {
+              const float* features, float* hidden, const float* local_cues) const noexcept {
     alignas(64) float summary[3][token];
     const float* weights = weights_.data();
     weights = worker<192>(weights,previous[0],current[0],summary[0]);
@@ -128,7 +128,10 @@ class Transfer : private live::Transfer {
         input[width+3] = features[24+i];
         head = affine<width+4,token>(head,input,rows[i]);
         if (i<3) {
-          for (int j=0; j<token; ++j) rows[i][j] += summary[i][j];
+          for (int j=0; j<token; ++j) {
+            const float x = summary[i][j];
+            rows[i][j] += local_cues ? x+local_cues[(i*bands+band)*token+j] : x;
+          }
         }
         normalize(rows[i]);
         normalize(rows[i]+key);
@@ -149,13 +152,15 @@ class Transfer : private live::Transfer {
   }
 
   // Synthesis coordinates for reference comparisons. Use process_inline for playback.
+  // Optional local cues use worker, band and message order with shape 3 by 32 by 16.
   void process_reference(const float* dry, const float* audio, const Triplet& stems_in, const Triplet& tails,
-                         const Triplet& previous, const Triplet& current, float* output) noexcept {
+                         const Triplet& previous, const Triplet& current, float* output,
+                         const float* local_cues=nullptr) noexcept {
     with_updates(dry,audio,stems_in,tails,output,nullptr,
                  [](const auto&, const auto&, const auto&, float, const auto&) noexcept
                      -> const float* { return nullptr; },
-                 [this,&previous,&current](const float* f, float* h) noexcept {
-                   attend(previous,current,f,h);
+                 [this,&previous,&current,local_cues](const float* f, float* h) noexcept {
+                   attend(previous,current,f,h,local_cues);
                  });
   }
 
