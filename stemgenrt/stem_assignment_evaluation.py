@@ -150,6 +150,8 @@ def screen_card(panel,rows,pairs, *, methods=METHODS, rule=train.RULE):
                         >=-rule["maximum_transition_loss_db"])
     if "minimum_blend_gain_db" in rule:
         checks["blend"] = primary["separate"]["mean"] > rule["minimum_blend_gain_db"]
+    if "minimum_assignment_gain_db" in rule:
+        checks["assignment"] = primary["assignment"]["mean"] > rule["minimum_assignment_gain_db"]
     return dict(dense=dense,ordinary=ordinary,transitions=moves,controls=guard,total=summed,
                 gates=checks,matched=all(checks.values()),minimum_control=minimum,
                 hundredfold=summed["fraction"][name]<=rule["stretch_error_ratio"])

@@ -6426,3 +6426,79 @@ the audio reader are training tools. Neither adds weights, state or future
 audio to the separator. The model uses 128 samples for acquisition and
 127 for alignment, or 255 samples at 44.1 kHz (5.782 ms). The host must
 also meet the separate 128-sample callback deadline.
+
+## Recovering the same music after different lead-ins
+
+A live mixer can switch songs without a cue or reset signal. This experiment
+asks whether the separator can learn to recover from an unfamiliar lead-in.
+Use the completed `balance` run as the fixed control. Keep its initial
+weights, recordings, source rotations, fader settings and optimizer schedule.
+
+The first of the 2,240 CUDA updates uses the control's seven stereo inputs.
+Check the complete loss and gradient log against that control. Starting
+with update 2, include an eighth input. Pick one of the two unedited excerpts
+and replace the beginning with the other excerpt. Finish the switch 0 to
+127 samples before the 65,536 scored samples. Use one abrupt cut and three
+equal-power fades lasting 10, 100 or 500 ms. Left and right use the same
+coefficients. Each batch uses one switch. The original and altered views
+have independent recurrent states, identical scored input and identical
+ground truth. Keep the 88,064-sample warm-up and 520 gradient hops.
+
+### Training loss
+
+For each stereo estimate, form three orthogonal contrasts of the four
+outputs. With D, B, V and O denoting Drums, Bass, Vocals and Other, use
+`(D-B)/sqrt(2)`, `(V-O)/sqrt(2)` and `(D+B-V-O)/2`. These leave out the
+common sum, which the separator already reproduces. Treat each contrast
+and each 4,096-sample section independently. Compute the stereo mean squared
+errors a and b of the original and altered views against the same reference.
+Compute g as the mean squared difference between the two views. Let L be
+the mean power across the four reference stems in that section plus 1% of
+the passage mean, floored at 1e-10.
+
+* Reconstruct the new view using `log1p(4*b/L)`.
+* Move the higher-error estimate toward the lower-error estimate. Detach
+  the lower-error estimate and multiply `log1p(4*g/L)` by the detached
+  confidence `abs(a-b)/(a+b+0.01*L)`. A tie gives zero transfer.
+  Either lead-in can win, even within one section.
+
+Average over contrasts and sections. Add 0.375 times each term to the
+music loss before gradient balancing. Retain the control's initial gradient
+ratio of 0.175 to isolate the change to the music objective. The edit
+objective and all its inputs stay fixed. A descent direction in the output
+space alone does not guarantee that the next optimizer step improves the
+waveform or generalizes to other tracks.
+
+### Run and verify
+
+Bind `balance_source`, its `assignment_source` and its `blend_source`.
+Check the recordings on all 16 pages against all three runs. Retain the
+optimizer, moving average and random states and replay steps 2, 141, 1,121
+and 2,101 independently. The deterministic `history_view` in each saved row
+records the selected excerpt, fade length and offset. Eight diagnostics
+follow the control fields in the order given by `stem_history.COLUMNS`.
+The first update records no alternate view and eight zeros. Reproduce
+all eight reference outputs on each of the 1,362 evaluation inputs.
+
+```bash
+python -m stemgenrt.stem_history_training fit \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_history_training score \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_history_export \
+  --plan "$PLAN" --sha256 "$DIGEST" --endpoint-sha256 "$ENDPOINT_DIGEST" \
+  --arm history --destination "$DESTINATION" --native
+```
+
+Omit `--native` to export the float32 graph. Use only the final moving
+average. Keep the artist, dense music, transition, physical control and
+per-source screens. Compare with `balance` and additionally require positive
+mean ordinary gain over `assignment` in every panel. Report whether pooled
+error falls to 1% of the starting model in each panel.
+
+During playback the separator receives one continuous stereo signal.
+No reference audio, alternate history, transition marker, reset detector
+or extra model is used. At 44.1 kHz, 128 samples of acquisition plus
+127 of alignment give 255 samples or 5.782 ms. The processor still has
+only 128 samples of time to finish a callback. Check this separately on
+the deployment host.

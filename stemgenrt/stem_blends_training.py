@@ -104,6 +104,10 @@ class BlendTrial(paired.WorkerTrial):
     def training_arm(self, arm):
         return arm
 
+    def input_views(self, audio, step):
+        """A trial may append auxiliary views after the seven shared inputs."""
+        return audio
+
     def augment(self, value, outputs, ordinary, blended, step):
         """Preserve the original objective unless the trial specifies another term."""
         return value, []
@@ -145,10 +149,10 @@ class BlendTrial(paired.WorkerTrial):
             opt.zero_grad(set_to_none=True)
             view=self.training_arm(arm)
             stereo,truth=task.blend(x[::2],t[::2],step,view)
-            rows=self.features(group,torch.cat((x,stereo,exposed)),guard)
+            rows=self.features(group,self.input_views(torch.cat((x,stereo,exposed)),step),guard)
             y=core.refine(rows,group["head"],"joint")
             if step==1:
-                unchanged=torch.cat((y[:4],y[6:])).detach()
+                unchanged=torch.cat((y[:4],y[6:7])).detach()
                 if first is None:
                     first=unchanged
                 elif not torch.equal(first,unchanged):
@@ -156,7 +160,7 @@ class BlendTrial(paired.WorkerTrial):
             normal,natural,control=prior.base.objective(y[:4],prepared,"joint")
             direct,equivariance=loss.terms(y[:4:2],y[4:6],target[::2],truth[...,core.WARM:],dry[::2],step,view)
             extra=(1.-loss.CONSISTENCY)*direct+loss.CONSISTENCY*equivariance
-            protection=focus.objective(y[6:],labels[...,core.WARM:],role)
+            protection=focus.objective(y[6:7],labels[...,core.WARM:],role)
             value=normal+loss.WEIGHT*extra+focus.WEIGHT*protection
             value,norms,details=self.optimize(group,opt,ema[arm],peers,guard,step,value,y,
                 target[::2],truth[...,core.WARM:],(natural,control,direct,equivariance,protection))

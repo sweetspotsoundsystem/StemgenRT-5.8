@@ -17,7 +17,13 @@ from stemgenrt.specialist import SpecialistSeparator
 HERE = Path(__file__).resolve().parent
 
 
-def vector_host():
+def vector_host(portable):
+    if os.name == "nt":
+        if platform.machine().lower() not in {"amd64", "x86_64"} or not shutil.which("cl"):
+            return False
+        result = subprocess.check_output([portable, "features"], timeout=15)
+        assert result in (b"packed", b"portable")
+        return result == b"packed"
     cpu = Path("/proc/cpuinfo")
     if platform.machine().lower() not in {"amd64", "x86_64"} or not cpu.is_file():
         return False
@@ -25,11 +31,27 @@ def vector_host():
     return bool(flags) and all({"avx2","f16c","fma"} <= line for line in flags)
 
 
-def build(tmp, vector):
+def build(tmp, vector, math_library=False):
+    if os.name == "nt" and shutil.which("cl"):
+        name = "math.exe" if math_library else ("vector.exe" if vector else "portable.exe")
+        binary = tmp/name
+        flags = ["/nologo", "/std:c++20", "/EHsc", "/O2", "/fp:precise",
+                 "/permissive-", "/utf-8", "/MT"]
+        if vector:
+            flags.append("/arch:AVX2")
+        if math_library:
+            flags.append("/DSTEMGENRT_MSVC_MATH")
+        subprocess.run(["cl", *flags, "/I"+str(Path(native.__file__).parent),
+                        str(HERE/"fused_chain_probe.cpp"), "/Fe"+str(binary)],
+                       check=True, cwd=tmp,
+                       env={**os.environ, "TMP":str(tmp), "TEMP":str(tmp),
+                            "CL":"", "_CL_":"", "LINK":"", "_LINK_":""})
+        return binary
     compiler = shutil.which("c++") or shutil.which("clang++")
     if not compiler:
         pytest.skip("A C++20 compiler is needed for the native worker tests")
-    binary = tmp/("vector" if vector else "portable")
+    suffix = ".exe" if os.name == "nt" else ""
+    binary = tmp/(("vector" if vector else "portable")+suffix)
     flags = ["-std=c++20","-pthread","-O3","-Wall","-Wextra","-Werror",
              "-fno-fast-math","-ffp-contract=off"]
     if vector:
@@ -68,8 +90,10 @@ def bundle(tmp_path_factory):
 def binaries(bundle):
     root = bundle[0]
     result = {False:build(root,False)}
-    if vector_host():
+    if vector_host(result[False]):
         result[True] = build(root,True)
+        if os.name == "nt" and shutil.which("cl"):
+            result["vector_math"] = build(root,True,math_library=True)
     return result
 
 
