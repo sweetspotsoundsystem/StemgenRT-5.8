@@ -1564,3 +1564,75 @@ The 128 samples of acquisition and 127 samples of output alignment give
 level controls or track metadata are needed. Check all output samples
 and carried states, then time the target host against the 2.9025 ms
 callback interval before using a model live.
+
+### Direct C++ inference with the trained workers
+
+The assignment model uses the same independent branches and 35,736-parameter
+correction as the separate-blend control. A new exporter writes one complete
+native bundle. Install the training and ONNX extras for export. The C++20
+inference path runs without a Python or ONNX Runtime dependency.
+
+```bash
+python -m stemgenrt.stem_assignment_export \
+  --plan "$PLAN" --sha256 "$DIGEST" --endpoint-sha256 "$ENDPOINT" \
+  --arm assignment --native --destination "$NEW_DIRECTORY"
+```
+
+Omit `--native` and supply a new file path to export the one-hop ONNX
+graph. For an existing compatible band-state model, call
+`stemgenrt.fused_specialists.export_bundle(model, directory)` with the
+complete evaluation-mode model. The interlayer exchange uses different
+worker dependencies and has its own export path.
+
+Keep the printed `manifest_sha256` in the application’s trusted model
+inventory. Before loading the files, verify this digest and the checksums
+of both binaries on the control thread. Use a protected directory whose
+contents cannot change between verification and initialization.
+
+```python
+from stemgenrt.fused_specialists import verify_bundle
+manifest = verify_bundle(directory, trusted_manifest_sha256)
+```
+
+Use the headers under `stemgenrt`. Compile as C++20 with strict FP32 math
+and contraction disabled. On GCC and Clang use `-O3 -ffp-contract=off
+-fno-fast-math`. On compatible x86 processors the additional flags
+`-mavx2 -mfma -mf16c` enable a tiled SIMD path. The optional
+`STEMGENRT_GNU_MATH` mode requires the corresponding GNU vector math
+symbols on glibc. Target these builds only to processors and runtimes that
+provide those instructions and symbols. The default path works with full
+precision and does not require x86 intrinsics.
+
+```cpp
+#include "fused_chain.h"
+#include <fstream>
+
+// Initialize outside the callback, after authenticating the files.
+std::ifstream workers("network.dat", std::ios::binary);
+std::ifstream head("head.dat", std::ios::binary);
+stemgenrt::fused::Chain separator(workers, head, 32);
+
+// On each call, input is float[256] and output is a distinct float[1024].
+// Channels are planar. Output order is Drums, Bass, Vocals, Other.
+separator.process(input, output);
+```
+
+The constructor loads both binaries and allocates state. The serial call
+reads only its current stereo hop plus past state. A parallel host can
+dispatch `branch(0, input)`, `branch(1, input)` and `branch(2, input)` to
+persistent workers. Give all three the same immutable input. Wait for all
+three to finish. Then call `join(input, output)` once before any branch
+starts the next hop. Keep state through fades and cuts. Use `reset()` when
+starting a new stream or after a seek. Reserve `snapshot()` for non-audio
+threads while the separator is idle.
+
+The optional 16 and 8 bit settings change in-memory storage of selected
+matrices. Both preserve the local recurrent matrices, activations, state
+and correction in FP32. They are lossy inference variants. The weights on
+disk remain FP32. Verify accuracy and latency independently for each mode.
+
+The host receives one block of 128 samples per channel at 44.1 kHz. A
+127-sample alignment inside the block gives 255 samples of total signal
+delay, or 5.782 ms. The separate service deadline is 2.9025 ms per call.
+Measure complete callbacks including worker wake-up and synchronization
+on the intended device before considering any build ready for performance.

@@ -101,6 +101,16 @@ def validate(p):
 class BlendTrial(paired.WorkerTrial):
     total,replays=TOTAL,REPLAYS
 
+    def training_arm(self, arm):
+        return arm
+
+    def augment(self, value, outputs, ordinary, blended, step):
+        """Preserve the original objective unless the trial specifies another term."""
+        return value, []
+
+    def prepare_page(self, p, h, out, peers, page):
+        return data.prepare(p, h, out, peers, page)
+
     def update(self,p,peers,cache,systems,step):
         require_cuda(p)
         if type(step) is not int or not 1<=step<=TOTAL:
@@ -120,7 +130,7 @@ class BlendTrial(paired.WorkerTrial):
             role,level=focus.assignment(step)
         students,ema,opts=systems
         first,values=None,{}
-        for arm in ARMS:
+        for arm in self.recipe.arms:
             guard()
             group,opt=students[arm],opts[arm]
             if any(v.device!=DEV or not v.requires_grad for v in group.parameters()):
@@ -128,7 +138,8 @@ class BlendTrial(paired.WorkerTrial):
             for key,g in zip(group.keys(),opt.param_groups,strict=True):
                 g["lr"]=rate(step,key)
             opt.zero_grad(set_to_none=True)
-            stereo,truth=task.blend(x[::2],t[::2],step,arm)
+            view=self.training_arm(arm)
+            stereo,truth=task.blend(x[::2],t[::2],step,view)
             rows=self.features(group,torch.cat((x,stereo,exposed)),guard)
             y=core.refine(rows,group["head"],"joint")
             if step==1:
@@ -138,20 +149,22 @@ class BlendTrial(paired.WorkerTrial):
                 elif not torch.equal(first,unchanged):
                     raise ArithmeticError("Initial estimates on unmodified inputs differ")
             normal,natural,control=prior.base.objective(y[:4],prepared,"joint")
-            direct,equivariance=loss.terms(y[:4:2],y[4:6],target[::2],truth[...,core.WARM:],dry[::2],step,arm)
+            direct,equivariance=loss.terms(y[:4:2],y[4:6],target[::2],truth[...,core.WARM:],dry[::2],step,view)
             extra=(1.-loss.CONSISTENCY)*direct+loss.CONSISTENCY*equivariance
             protection=focus.objective(y[6:],labels[...,core.WARM:],role)
             value=normal+loss.WEIGHT*extra+focus.WEIGHT*protection
+            value,details=self.augment(value,y,target[::2],truth[...,core.WARM:],step)
             norms=self.advance(group,opt,value,ema[arm],peers,guard)
             stats=(value,natural,control,direct,equivariance,protection)
-            values[arm]=[float(v.detach()) for v in stats]+norms
+            values[arm]=[float(v.detach()) for v in stats]+norms+details
             del rows,stats,y,value,normal,natural,control,direct,equivariance,extra,protection
         return dict(step=step,batch=indices,lr=[rate(step,k) for k in self.groups],values=values,
                     exposure=(role,level,int(which.item())),page=(step-1)//BATCHES,
-                    codes={k:task.assignment(step,k) for k in ARMS})
+                    codes={k:task.assignment(step,self.training_arm(k)) for k in self.recipe.arms})
 
     def fit(self,p,h,out,peers):
         require_cuda(p)
+        methods=("release","start",*self.recipe.arms)
         state=out/"recovery.pt"
         if (out/"endpoint.json").exists():
             raise ValueError("This training endpoint is complete")
@@ -165,9 +178,9 @@ class BlendTrial(paired.WorkerTrial):
             logical=seal(previous)
             del previous
             systems,history,replays=self.restore(p,peers,state,digest,h,pins)
-            monitor.verify(p,h,out,cursor-1)
+            monitor.verify(p,h,out,cursor-1,methods=methods)
             if cursor in monitor.MARKS:
-                monitor.measure(p,h,out,peers,systems[1],cursor,logical)
+                monitor.measure(p,h,out,peers,systems[1],cursor,logical,methods=methods)
         else:
             systems,history,replays=self.new(p,peers),[],[]
             pins=[]
@@ -177,7 +190,7 @@ class BlendTrial(paired.WorkerTrial):
             index=(step-1)//BATCHES
             if page!=index:
                 del cache
-                cache,pin=data.prepare(p,h,out,peers,index)
+                cache,pin=self.prepare_page(p,h,out,peers,index)
                 if len(pins)==index:
                     pins.append(pin)
                 elif len(pins)!=index+1 or pins[index]!=pin:
@@ -211,7 +224,7 @@ class BlendTrial(paired.WorkerTrial):
                 print("Completed",step,[(k,round(v[0],6)) for k,v in row["values"].items()],
                       "peak",torch.cuda.max_memory_allocated(),flush=True)
                 if step in monitor.MARKS:
-                    monitor.measure(p,h,out,peers,systems[1],step,logical)
+                    monitor.measure(p,h,out,peers,systems[1],step,logical,methods=methods)
         require_cuda(p)
         previous=self.checked(state,sha(state),h)
         if (previous["step"]!=TOTAL or [r["step"] for r in replays]!=list(REPLAYS)
@@ -219,12 +232,12 @@ class BlendTrial(paired.WorkerTrial):
                 or data.inventory(p,h,out,TOTAL)!=pins or [x["batch"] for x in previous["history"]]!=p["order"]):
             raise ArithmeticError("Incomplete complementary blend study")
         logical=seal(previous)
-        trajectory=monitor.verify(p,h,out,TOTAL,logical)
+        trajectory=monitor.verify(p,h,out,TOTAL,logical,methods=methods)
         endpoint=dict(plan_sha256=h,parents=core.data.RELEASE,device="cuda:0",gpu_uuid=p["gpu_uuid"],
-              feature_sha256=pins,optimizer_updates=TOTAL*len(ARMS),repeated_updates=len(ARMS)*len(REPLAYS),
+              feature_sha256=pins,optimizer_updates=TOTAL*len(self.recipe.arms),repeated_updates=len(self.recipe.arms)*len(REPLAYS),
               recovery_sha256=sha(state),replays=replays,logical_state=logical,trajectory=trajectory,
               ema={k:checkpoint.state_sha256(v) for k,v in previous["ema"].items()})
-        if len(set(endpoint["ema"].values()))!=len(ARMS):
+        if len(set(endpoint["ema"].values()))!=len(self.recipe.arms):
             raise ArithmeticError("Fitted weights coincide")
         require_cuda(p)
         save(out/"endpoint.json",endpoint)
