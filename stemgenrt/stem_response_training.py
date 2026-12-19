@@ -209,6 +209,13 @@ class WorkerTrial:
         if not torch.isfinite(value):
             raise ArithmeticError("Nonfinite worker objective")
         value.backward()
+        return self.apply_gradients(group,opt,moving_average,peers,guard)
+
+    def apply_gradients(self,group,opt,moving_average,peers,guard):
+        """Clip the two registered CUDA groups, then update Adam and the moving average."""
+        if any(v.device!=DEV or not v.requires_grad for v in group.parameters()):
+            raise RuntimeError("Optimization must remain on CUDA")
+        guard()
         norms = []
         for net in group.values():
             if any(t.grad is None or t.grad.device!=DEV for t in net.parameters()):

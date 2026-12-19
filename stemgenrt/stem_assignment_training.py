@@ -50,30 +50,38 @@ def check_pin(p, path):
         raise ValueError("Unverified matched blend input")
 
 
-def parent(p):
-    pin = p["blend_source"]
+def matched_parent(p, name, previous, arm):
+    pin = p[name]
     path = Path(pin["path"])
     check_pin(p, path)
     if set(pin) != {"path", "sha256"} or pin["sha256"] != sha(path):
         raise ValueError("Changed blend plan")
     older = read(path)
-    control.settings(older)
+    previous.settings(older)
     folder = path.parent / "records"
     for name in ("endpoint.json", "recovery.pt", "result.json"):
         check_pin(p, folder/name)
     endpoint = read(folder/"endpoint.json")
     if (endpoint["plan_sha256"] != pin["sha256"]
             or endpoint["recovery_sha256"] != sha(folder/"recovery.pt")
-            or endpoint["optimizer_updates"] != control.CONFIG["optimizer_updates"]
-            or BASE not in endpoint["ema"] or endpoint["device"] != "cuda:0"
+            or endpoint["optimizer_updates"] != previous.CONFIG["optimizer_updates"]
+            or arm not in endpoint["ema"] or endpoint["device"] != "cuda:0"
             or endpoint["gpu_uuid"] != p["gpu_uuid"]):
         raise ValueError("Incorrect matched endpoint")
     return older, folder, pin["sha256"]
 
 
+def parent(p):
+    return matched_parent(p, "blend_source", control, BASE)
+
+
 def validate(p):
     settings(p)
-    previous, folder, key = parent(p)
+    verify_inputs(p, *parent(p))
+
+
+def verify_inputs(p, previous, folder, key):
+    """Bind audio, ordering, control evidence and executable sources before fitting."""
     same = ("models", "fit_songs", "manifest", "held", "pairs", "excluded", "forbidden_artists",
             "authorization", "training_runtime", "gpu_uuid", "warmup_samples", "scored_samples",
             "schedule", "order", "visits", "visit_source", "transfer_source", "frozen_result",
@@ -98,10 +106,14 @@ def validate(p):
 
 
 def control_history(p):
-    _, folder, digest = parent(p)
+    return matched_history(*parent(p), loader=control.checked)
+
+
+def matched_history(previous, folder, digest, *, loader):
     endpoint = read(folder/"endpoint.json")
-    state = control.checked(folder/"recovery.pt", endpoint["recovery_sha256"], digest)
-    if state["step"] != TOTAL or seal(state) != endpoint["logical_state"]:
+    state = loader(folder/"recovery.pt", endpoint["recovery_sha256"], digest)
+    if (state["step"] != TOTAL or seal(state) != endpoint["logical_state"]
+            or previous["order"] != [x["batch"] for x in state["history"]]):
         raise ValueError("Invalid control history")
     return state["history"]
 
@@ -122,12 +134,12 @@ def match_step(row, prior):
         raise ArithmeticError("Unweighted first update failed to reproduce the control")
 
 
-def match_page(p, h, out, page):
-    folder = Path(p["blend_source"]["path"]).parent / "records"
+def match_page(p, h, out, page, *, reference="blend_source"):
+    folder = Path(p[reference]["path"]).parent / "records"
     name = f"features-{page}.json"
     check_pin(p, folder/name)
     before, after = read(folder/name), read(out/name)
-    if (before["plan_sha256"] != p["blend_source"]["sha256"]
+    if (before["plan_sha256"] != p[reference]["sha256"]
             or after != before | dict(plan_sha256=h)):
         raise ArithmeticError("Training clip or page receipt differs from the matched blend")
 

@@ -79,10 +79,11 @@ def inventory(p,h,out,completed):
     return pins
 
 
-def prepare(p,h,out,peers,page):
+def prepare(p,h,out,peers,page,*,reader=None):
     prior.require_cuda(p)
     q,shard=visits.plan_for_page(p,page)
-    cache,rows=prior.media.prepare(q,peers,shard,capture_fn=prior.raw_pair)
+    options = {} if reader is None else {"reader":reader}
+    cache,rows=prior.media.prepare(q,peers,shard,capture_fn=prior.raw_pair,**options)
     prior.require_cuda(p)
     expected=receipt(p,h,page,rows)
     path=out/f"features-{page}.json"

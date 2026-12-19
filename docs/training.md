@@ -6354,3 +6354,75 @@ least 0.20 dB pooled improvement over starting attention and 0.05 dB over
 the matched separate-blend control. This passage-level condition does not
 require every instrument to play at the same instant. Report the hundredfold
 squared-error target separately from these screening criteria.
+
+## Balancing music and physical controls
+
+This experiment asks whether training on solo and muted instruments dominates
+the updates to the three source specialists. Compare against the completed
+`assignment` run above. Both models use the same initial weights, 2,240
+batches, input order, source-specific rotations, losses and optimizer
+settings. Only the new `balance` candidate is trained here. A solo or
+mute is an intervention on a training example. The live model still
+receives one stereo mix.
+
+Use two groups of parameters, the output correction and the three workers
+together. On step 1, reproduce the assignment control's unmodified update.
+Check the batch, exposure, rotation, learning rates, losses and gradient
+norms against the saved row. Starting with step 2, differentiate two sums
+with respect to the same weights using a single forward pass.
+
+* The music sum uses 0.8 times the ordinary loss, 0.45 times the combined
+  blend loss and 0.75 times the assignment loss.
+* The intervention sum uses 0.2 times the control loss and 0.15 times the
+  exposed-source loss. These examples include mixer transitions.
+
+For each parameter group separately, let u and v denote the unit gradients
+of the two sums, and let c be their dot product. Set r to
+`0.175 + 0.825 * max(0, -c)`. The factor 0.175 is the ratio of the two
+sums of coefficients, 0.35 divided by 2. Rescale `u + r * v` to the norm
+of the original sum of gradients. Keep the original sum if one term is
+zero. Stop on exact opposition. Apply the original per-group clipping,
+AdamW and moving average. All optimizer steps, including replays, require
+the registered CUDA device.
+
+The proposed vector has nonnegative dot product with both derivatives.
+AdamW can rotate it, so the history also records the dot products of
+the normalized **actual** displacement (old parameters minus new) with
+both unit gradients. Each update adds two records in the order given by
+`stem_balance.GROUPS` and `stem_balance.FIELDS`. The initial control
+step uses zeros for these 24 diagnostics.
+
+### Identical recordings and recovery
+
+Bind the previous plan in `assignment_source` and retain its `blend_source`.
+Include both runs' complete page digests, checkpoints, endpoints, previews
+and scores. For compatible 16-bit and 24-bit commercial ALAC containers
+the reader seeks to aligned offsets, decodes five stereo streams and
+restores the common role order. Unsupported timelines and unaligned
+offsets use the original full decoder. Each training page must match
+both prior page receipts, apart from the new plan digest, before an
+update can use it. An incomplete or changed recording stops the run.
+
+```bash
+python -m stemgenrt.stem_balance_training fit \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_balance_training score \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_balance_export \
+  --plan "$PLAN" --sha256 "$DIGEST" --endpoint-sha256 "$ENDPOINT_DIGEST" \
+  --arm balance --destination "$DESTINATION" --native
+```
+
+Use the same checkpoint and restart procedure as the assignment experiment,
+including independent replays of steps 2, 141, 1,121 and 2,101. Confirm each
+of the 1,362 physical inputs and all shared outputs against the matched run.
+The dense-music and artist screens now use `assignment` as their matched
+control. Also require positive mean ordinary gain over `separate` in each
+panel. Keep the control, transition, per-source and hundredfold error
+checks. The five development previews do not select a checkpoint.
+
+Omit `--native` for the full float32 export. The two backward passes and
+the audio reader are training tools. Neither adds weights, state or future
+audio to the separator. The model uses 128 samples for acquisition and
+127 for alignment, or 255 samples at 44.1 kHz (5.782 ms). The host must
+also meet the separate 128-sample callback deadline.
