@@ -6727,3 +6727,88 @@ separator, one stereo signal and one recurrent state per worker. Input
 acquisition and alignment still take 128 and 127 samples, respectively.
 At 44.1 kHz the signal delay is 5.782 ms. Each 128-sample callback still
 has a separate processing deadline of 2.9025 ms.
+
+## Separating drums from bass at different timings
+
+The `offsets` trial asks whether the separator still assigns low notes to
+the correct instrument when the phase of the bass changes relative to the
+drums. Playback always takes the stereo output of one mixer. The isolated
+stems and all timing choices are available only while building training
+examples.
+
+Use the same full `balance` moving average, fresh AdamW state, 16 pages,
+2,240 CUDA updates, learning rates and supervision on samples [22528, 88064)
+as in `extension`. Both runs start from the same weights. Keep the seven
+original views and their losses. The first update uses just those views.
+From update 2 onward, add two remixes of each of the two ordinary inputs.
+
+### Choosing two delays per recording
+
+First find the complete 4,096-sample frame with the largest harmonic mean
+of drum and bass power below 250 Hz. Use half-overlapping sine windows
+and break ties by taking aligned frames first. For delay selection only,
+weight the scored drum signal by one plus eight times the squared sine
+window at this position. This emphasizes one shared low-frequency event
+while retaining evidence from the rest of the excerpt. Never apply this
+weighting to the audio fed to the separator or to the training targets.
+
+Take the weighted drums and include 1,024 extra samples of real history
+for the bass. Zero-pad the two signals to 131,072 samples. Compute their
+stereo cross-correlation in float64 for frequencies above DC and below
+250 Hz at 44.1 kHz. Divide by the product of the two filtered signal norms,
+with a lower bound of 1e-10. A positive lag compares the drum sample at
+time n to the bass sample at time n minus the lag.
+
+Use delays from 32 through 1,024 samples in steps of 32. Choose the
+ordered pair with the largest difference in correlation, at least 128
+samples apart. Break ties by choosing the earliest high-correlation offset
+and then the latest low-correlation offset. Both correlations can have the
+same sign. The zero-delay score is recorded separately.
+
+Move both bass channels together over the whole input, including the
+history. Subtract the original bass, add the delayed bass and update only
+its reference. Insert silence before the first bass sample. The scored
+region has more than enough history for every offset. Preserve any residual
+in the supplied mix. Each remix has an independent recurrent state.
+
+### Training objectives
+
+Add three terms to the music gradient before balancing it against the
+physical interventions. Use mean squared power, a 1% stabilizing reference
+and an absolute floor of 1e-10.
+
+| Term | Weight | What it measures |
+| --- | ---: | --- |
+| Direct | 0.5 | Per-stem waveform error in all four new remixes |
+| Contrast | 1.0 | Energy in the drum error minus the bass error, divided by the square root of two before squaring |
+| Alignment | 0.5 | Drum changes at the same times and bass changes at matching source samples |
+
+The contrast term covers frequencies below 250 Hz including DC. Use
+4,096-sample sine windows with 50% overlap and both edge half-frames.
+Normalize by the joint low-frequency drum and bass power plus the floor.
+Give the originals and remixes equal total weight. For the alignment term,
+compare the last 64,512 drum samples and match the first 64,512 original
+bass samples to their delayed positions. No comparison wraps around.
+
+Store both window starts, all four shifts, six correlations, the losses and the
+unscaled error statistics alongside the prefix addresses. Repeat updates
+2, 141, 1,121 and 2,101 from checkpoints. Verify the endpoint against all
+1,362 controls and use the final moving average regardless of preview
+results. The paired comparison with `extension` measures the joint effect
+of extra views and extra losses. It cannot isolate their separate effects.
+
+```bash
+python -m stemgenrt.stem_offsets_training fit \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_offsets_training score \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_offsets_export \
+  --plan "$PLAN" --sha256 "$DIGEST" --endpoint-sha256 "$ENDPOINT_DIGEST" \
+  --arm offsets --destination "$DESTINATION" --native
+```
+
+Omit `--native` for a float32 graph. Deployment uses one ordinary
+separator, one stereo signal and one recurrent state per worker. Input
+acquisition and alignment still take 128 and 127 samples, respectively.
+At 44.1 kHz the signal delay is 5.782 ms. Each 128-sample callback still
+has a separate processing deadline of 2.9025 ms.
