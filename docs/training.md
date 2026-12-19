@@ -6576,3 +6576,88 @@ separator, one stereo signal and one recurrent state per worker. Input
 acquisition and alignment still take 128 and 127 samples, respectively.
 At 44.1 kHz the signal delay is 5.782 ms. Each 128-sample callback still
 has a separate processing deadline of 2.9025 ms.
+
+## Changing the backing while one instrument stays fixed
+
+This trial trains on two versions of the same passage. One instrument
+stays at its ordinary level. The other three follow opposite gains. Both
+versions are stereo. At inference the separator receives the ordinary
+mixer output alone.
+
+Use the completed `balance` trial as the comparison. Start from the same
+weights and optimizer settings. Reuse all 16 visits, 2,240 pairs and
+3,960 distinct excerpts. The first optimizer update must reproduce the
+control. On later updates keep the seven existing inputs and add two
+versions of each of the two unmodified recordings. This adds 8,956 inputs
+for 24,636 in total. Every input has its own recurrent history.
+
+### Making the alternate versions
+
+For a physical mix X, choose one isolated stem S. Cycle through Bass,
+Vocals, Other and Drums starting at the second update. Start two positions
+later in this cycle for the other recording. If the requested stem has
+less than 1% of summed reference energy in the scored interval, take the
+most energetic stem. Use one gain g for both channels. Form
+
+- A = S + g (X − S)
+- B = S + (1 − g) (X − S)
+
+The residual difference between X and the four labels follows the backing.
+Leave S intact in both sets of labels and multiply the other three by the
+corresponding gains. Use g = 1 throughout the 88,064-sample warm-up.
+Switch the backing at one quarter of the 65,536-sample scored interval
+and fade it back over 8,192 samples centered at three quarters. Include
+the endpoints of the raised cosine. Reverse the order of the cut and
+fade after every four visits through each recording position.
+
+### Supervision on the original and alternate mixes
+
+Treat the 16 sections of 4,096 samples separately. E denotes mean squared
+amplitude over the four stems, both channels and one section. The main
+scale is the reference energy plus 1% of its mean over the passage. Clamp
+the scales from below at 1e-10.
+
+1. Give each alternate estimate its own target. Use log1p of four times
+   the squared error divided by the alternate target energy plus 1% of
+   the main scale. Average over both versions.
+2. A + B − X equals S. Test this identity on the estimates of each stem.
+   Only the anchor output should contain S in the difference. Use log1p
+   of eight times the error energy divided by three times the sum of the
+   isolated target energy and 10% of the main scale. The factor three
+   accounts for the three participating estimates. All three receive
+   derivatives.
+3. Let a and b be the alternate estimates. To propose a target for the
+   ordinary recording, use (1 − g) a + g b for the anchor. For the other
+   stems use (g a + (1 − g) b) / (g² + (1 − g)²). Move halfway from
+   the ordinary predictions to the proposal. Subtract the mean movement
+   across the four outputs so their sum is unchanged. Keep only sections
+   where this reduces total error. Weight each by the positive reduction
+   divided by the original error plus 1% of the main scale. Use log1p of
+   16 times the squared distance to the new target divided by the main
+   scale. The target and section weights are detached.
+
+Weight the three averages by 0.5, 0.5 and 1.0. Add them to the music
+objective before balancing its gradients against the intervention loss.
+Keep the control's two CUDA parameter groups, schedule and moving average.
+Record the planned changes, substitutions, errors and accepted fractions.
+
+Restore the saved states and repeat updates 2, 141, 1,121 and 2,101 on
+the registered GPU. Verify the audio for every page and all control
+outputs across the 1,362 scored inputs. Export requires the approved
+record and checkpoint hashes. Deployment qualification remains separate.
+
+```bash
+python -m stemgenrt.stem_backing_training fit \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_backing_training score \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_backing_export \
+  --plan "$PLAN" --sha256 "$DIGEST" --endpoint-sha256 "$ENDPOINT_DIGEST" \
+  --arm backing --destination "$DESTINATION" --native
+```
+
+Omit `--native` for a float32 graph. Deployment uses one ordinary
+separator, one stereo signal and one recurrent state per worker. Input
+acquisition and alignment still take 128 and 127 samples, respectively.
+At 44.1 kHz the signal delay is 5.782 ms. Each 128-sample callback still
+has a separate processing deadline of 2.9025 ms.
