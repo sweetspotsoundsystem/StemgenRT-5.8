@@ -6502,3 +6502,77 @@ or extra model is used. At 44.1 kHz, 128 samples of acquisition plus
 127 of alignment give 255 samples or 5.782 ms. The processor still has
 only 128 samples of time to finish a callback. Check this separately on
 the deployment host.
+
+## Learning from pairs of instruments
+
+A DJ mixer supplies just one stereo signal. During training, the isolated
+instruments let us compare that recording with two simpler stereo
+mixtures. The first contains Drums and Other. The second contains Bass and
+Vocals. A single set of weights estimates all four outputs on each input,
+with separate recurrent states. Each extra input is the unscaled sum of
+its two isolated references. The ordinary input is the recorded mixture.
+
+Use the completed `balance` trial as the control. Keep its source rotations,
+intervention examples, loss terms, gradient balancing, initial weights and
+schedule. The first update uses the control's seven rows. Check its full
+objective and gradient record. For each of the remaining 2,239 steps,
+construct two additional inputs for each of the two ordinary excerpts.
+Use identical grouping in the 88,064 warm-up samples and the 65,536 scored
+samples. The batch now contains eleven rows. Only the training procedure
+has access to the source grouping.
+
+### Direct supervision and transfer
+
+Evaluate each section of 4,096 samples independently. Mean squared power
+includes both channels and all four output positions. Let L be the
+reference power in the section plus 1% of the mean reference power for
+that excerpt, floored at 1e-10. For each simpler mixture, keep its two
+targets and silence the other two. Let P be the power of these four
+targets, including the zeros, plus 1% of L and floored at 1e-10.
+
+* Supervise every output of both simpler mixtures. For their respective
+  mean squared errors e, average `log1p(4e/P)`.
+* To guide the ordinary recording, take each predicted stem from the
+  simpler mixture that contains it. Subtract the corresponding ordinary
+  prediction, subtract the mean of these four differences at every
+  stereo sample, then halve the result. Call this proposed change d.
+  Its sum across stems is zero, even when the reference stems do not sum
+  exactly to the recorded mix.
+* Measure the mean squared error before and after adding d to the full
+  prediction. Call the two errors a and b. Freeze the resulting midpoint
+  and the confidence `max(0, a-b)/(a+0.01L)`. Multiply this confidence by
+  `log1p(16g/L)`, where g is the squared error of the ordinary prediction
+  against the frozen midpoint. Average over sections and recordings.
+
+Add half the direct term and the full transfer term to the music loss
+before balancing derivatives. An accepted change has positive alignment
+with the waveform correction toward the target. A shared network update
+may still increase the error on a given input.
+
+### Recovery and evaluation
+
+Bind the same `balance_source`, `assignment_source` and `blend_source`
+on every page. Check the full training history, moving averages and
+replay digests. The four replayed updates are 2, 141, 1,121 and 2,101.
+Each new record contains `parts_view` with the update number, row indices
+and extra view count. The first has a null view and eight zeros in place
+of the measurements from `stem_parts.COLUMNS`. Use only the final moving
+average. Require all eight control methods to reproduce their earlier
+scores on each of the 1,362 physical inputs. Keep the panel, dense music,
+transition and isolated source tests fixed.
+
+```bash
+python -m stemgenrt.stem_parts_training fit \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_parts_training score \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_parts_export \
+  --plan "$PLAN" --sha256 "$DIGEST" --endpoint-sha256 "$ENDPOINT_DIGEST" \
+  --arm parts --destination "$DESTINATION" --native
+```
+
+Omit `--native` for a float32 graph. Deployment uses one ordinary
+separator, one stereo signal and one recurrent state per worker. Input
+acquisition and alignment still take 128 and 127 samples, respectively.
+At 44.1 kHz the signal delay is 5.782 ms. Each 128-sample callback still
+has a separate processing deadline of 2.9025 ms.

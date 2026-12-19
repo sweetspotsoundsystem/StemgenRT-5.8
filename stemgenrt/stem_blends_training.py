@@ -108,6 +108,10 @@ class BlendTrial(paired.WorkerTrial):
         """A trial may append auxiliary views after the seven shared inputs."""
         return audio
 
+    def labelled_views(self, audio, target, step):
+        """Let a training variant prepare optional views from fixed labels."""
+        return self.input_views(audio, step)
+
     def augment(self, value, outputs, ordinary, blended, step):
         """Preserve the original objective unless the trial specifies another term."""
         return value, []
@@ -149,7 +153,9 @@ class BlendTrial(paired.WorkerTrial):
             opt.zero_grad(set_to_none=True)
             view=self.training_arm(arm)
             stereo,truth=task.blend(x[::2],t[::2],step,view)
-            rows=self.features(group,self.input_views(torch.cat((x,stereo,exposed)),step),guard)
+            audio=self.labelled_views(torch.cat((x,stereo,exposed)),t[::2],step)
+            rows=self.features(group,audio,guard)
+            del audio
             y=core.refine(rows,group["head"],"joint")
             if step==1:
                 unchanged=torch.cat((y[:4],y[6:7])).detach()
