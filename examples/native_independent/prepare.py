@@ -92,7 +92,7 @@ def prepare(args):
     output.mkdir(parents=True)
     for name in ("models", "reference", "sdk/include", "sdk/lib", "training-source"):
         (output / name).mkdir(parents=True)
-    for name in ("benchmark.cpp", "scheduling.h", "run_macos.py", "analyze.py", "README.md"):
+    for name in ("benchmark.cpp", "scheduling.h", "graph.h", "run_macos.py", "analyze.py", "README.md"):
         shutil.copyfile(HERE / name, output / name)
     shutil.copytree(args.sdk_root / "include", output / "sdk/include", dirs_exist_ok=True, symlinks=False)
     for name in ("libonnxruntime.1.26.0.dylib", "libonnxruntime.1.dylib", "libonnxruntime.dylib"):

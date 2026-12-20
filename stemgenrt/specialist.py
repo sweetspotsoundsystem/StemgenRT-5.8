@@ -65,7 +65,7 @@ class SpecialistBackbone(CausalBandBackbone):
                 self.long_encoders.append(GroupedAffine(
                     [nn.Linear(2 * width, band_width, bias=False) for _ in range(first, last)]))
 
-    def forward(self, features, local_hidden, global_hidden, long_features=None):
+    def forward(self, features, local_hidden, global_hidden, long_features=None, *, return_memory=False):
         encoded = self.encode_features(features)
         if self.feature_n_fft == 4096:
             require(long_features is not None, "Long analysis features are required")
@@ -78,8 +78,8 @@ class SpecialistBackbone(CausalBandBackbone):
             encoded = encoded + torch.cat(values, dim=2)
         else:
             require(long_features is None, "Short analysis cannot consume longer features")
-        bands, local, glob, context = self.temporal_context(encoded, local_hidden, global_hidden)
-        return self.decode_masks(bands), local, glob, context
+        bands, local, glob, context, *memory = self.temporal_context(encoded, local_hidden, global_hidden, return_memory=return_memory)
+        return self.decode_masks(bands), local, glob, context, *memory
 
     def dense_macs(self):
         extra = 2 * 2049 * self.width if self.feature_n_fft == 4096 else 0
@@ -175,7 +175,7 @@ class SpecialistSeparator(BandSeparator):
         require(all(v.shape == shape and v.dtype == torch.float32 and v.device == device
                     for v, shape in zip(state, shapes)), "Invalid specialist state shape, dtype or device")
 
-    def render(self, audio, state=None):
+    def render(self, audio, state=None, *, return_memory=False):
         require(audio.ndim == 3 and audio.shape[1] == 2 and audio.shape[-1] > 0
                 and audio.shape[-1] % 128 == 0 and audio.dtype == torch.float32,
                 "Require FP32 stereo audio with a positive multiple of 128 samples")
@@ -199,8 +199,8 @@ class SpecialistSeparator(BandSeparator):
                 long_power = long_spectrum.real.square() + long_spectrum.imag.square()
                 long_scale = long_power.mean((1, 3), keepdim=True).clamp_min(1e-8).sqrt()
                 long_features = torch.log1p((long_power + 1e-12).sqrt() / long_scale).permute(0, 2, 1, 3)
-            masks, local, glob, context = self.backbone(features, state.local_hidden, state.global_hidden,
-                                                       long_features)
+            masks, local, glob, context, *memory = self.backbone(features, state.local_hidden, state.global_hidden,
+                                                                 long_features, return_memory=return_memory)
             masks = torch.view_as_complex(masks.contiguous()).permute(0, 2, 3, 1, 4)
             spectral, tail = self.synthesis.spectral(spectrum[:, None] * masks, state.spectral_numerator_tail)
             estimates, waveform = spectral, torch.zeros_like(spectral)
@@ -214,8 +214,9 @@ class SpecialistSeparator(BandSeparator):
                 estimates = spectral + waveform
                 next_values += (wave_tail,)
             physical = torch.cat((state.audio_history[..., -128:], audio), -1)[..., :audio.shape[-1]]
-            return ModelOutput(estimates, estimates, spectral, waveform, physical,
-                               self.state_type(*next_values), estimates)
+            out = ModelOutput(estimates, estimates, spectral, waveform, physical,
+                              self.state_type(*next_values), estimates)
+            return (out, memory[0]) if return_memory else out
 
     def compute_budget(self):
         result = super().compute_budget()

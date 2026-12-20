@@ -40,6 +40,10 @@ def interface(model):
         groups[source] = {"offset": len(names), "count": len(contract["state_names"])}
         names.extend(source + "_" + name for name in contract["state_names"])
         shapes.extend(contract["input_shapes"][1:])
+    if model.spectral_readout is not None:
+        groups["spectral_readout"] = {"offset": len(names), "count": 1}
+        names.append("spectral_readout_history")
+        shapes.append(list(model.spectral_readout.initial_history(1).shape))
     return {"state_names": names, "state_groups": groups,
             "input_names": ["audio_chunk", *names],
             "output_names": ["separated_chunk", *("next_" + name for name in names)],
@@ -53,6 +57,11 @@ class _IndependentStreamingWrapper(nn.Module):
         self.contract = interface(model)
         self.bass_gate = copy.deepcopy(model.bass_gate)
         self.bounded_readout = copy.deepcopy(model.bounded_readout)
+        self.context_readout = copy.deepcopy(model.context_readout)
+        self.spectral_readout = copy.deepcopy(model.spectral_readout)
+        self.spectral_confidence = copy.deepcopy(model.spectral_confidence)
+        if self.spectral_confidence is not None:
+            self.global_indices = [self.contract["state_names"].index(s+"_global_hidden") for s in SOURCE_ORDER[:3]]
         self.bass_history_index = self.contract["state_names"].index("bass_audio_history")
         self.children_by_source = nn.ModuleDict({source: _exporter(getattr(model, source)).make_export_copy(
             getattr(model, source)) for source in SOURCE_ORDER[:3]})
@@ -69,6 +78,8 @@ class _IndependentStreamingWrapper(nn.Module):
                 state.extend(child.initial_state())
             else:
                 state.extend(child.model.initial_state(1))
+        if self.spectral_readout is not None:
+            state.append(self.spectral_readout.initial_history(1))
         return tuple(state)
 
     def forward(self, audio_chunk, *states):
@@ -102,6 +113,19 @@ class _IndependentStreamingWrapper(nn.Module):
         if self.bounded_readout is not None:
             bass,vocals = self.bounded_readout(physical, *(v[:,0] for v in estimates))
             estimates[1],estimates[2] = bass[:,None],vocals[:,None]
+        if self.context_readout is not None:
+            from .context_readout import HISTORY
+            past=states[self.physical_history_index][..., -(HISTORY+128):-128]
+            bass,vocals=self.context_readout(physical,*(v[:,0] for v in estimates),past)
+            estimates[1],estimates[2]=bass[:,None],vocals[:,None]
+        if self.spectral_readout is not None:
+            drum, original_bass, original_vocals = (v[:,0] for v in estimates)
+            bass, vocals, past = self.spectral_readout.export_hop(physical, drum, original_bass, original_vocals, states[-1])
+            if self.spectral_confidence is not None:
+                memory = torch.cat([next_states[i][-1] for i in self.global_indices],dim=-1).unsqueeze(1)
+                bass, vocals = self.spectral_confidence(physical,drum,original_bass,original_vocals,bass,vocals,memory)
+            estimates[1], estimates[2] = bass[:,None], vocals[:,None]
+            next_states.append(past)
         other = physical - ((estimates[0][:, 0] + estimates[1][:, 0]) + estimates[2][:, 0])
         return torch.cat((*estimates, other[:, None]), dim=1), *next_states
 

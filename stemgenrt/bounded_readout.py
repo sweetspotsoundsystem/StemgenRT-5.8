@@ -32,16 +32,21 @@ def inverse(bands):
     return low
 
 
+def boundary_taper():
+    taper=torch.ones(HOP)
+    rise=(.5-.5*torch.cos(torch.arange(16,dtype=torch.float64)*math.pi/16)).float()
+    taper[:16]=rise
+    taper[-16:]=rise.flip(0)
+    return taper
+
+
 class BoundedReadout(nn.Module):
     def __init__(self,arm):
         super().__init__()
         if arm not in RECIPE.arms:raise ValueError("Unknown bounded readout arm")
         self.arm=arm
         self.coefficients=nn.Parameter(torch.zeros(2,2,1 if arm=="shared" else SCALES))
-        taper=torch.ones(HOP)
-        rise=(.5-.5*torch.cos(torch.arange(16,dtype=torch.float64)*math.pi/16)).float()
-        taper[:16]=rise;taper[-16:]=rise.flip(0)
-        self.register_buffer("taper",taper)
+        self.register_buffer("taper",boundary_taper())
         self.provenance={}
 
     def forward(self,mixture,drums,bass,vocals):

@@ -23,6 +23,7 @@ Repository = "https://github.com/sweetspotsoundsystem/StemgenRT-5.8"
 [project.optional-dependencies]
 streaming = ["onnxruntime==1.26.0", "soundfile>=0.12"]
 training = ["torch==2.8.0", "soundfile>=0.12"]
+studio-eval = ["scipy>=1.10", "requests>=2.28", "soundfile>=0.12"]
 teacher = ["torch==2.8.0", "torchaudio==2.8.0", "julius==0.2.7", "demucs @ https://github.com/facebookresearch/demucs/archive/e976d93ecc3865e5757426930257e200846a520a.zip"]
 onnx = ["torch==2.8.0", "onnx==1.19.1", "onnxruntime==1.26.0"]
 benchmark = ["museval==0.4.1", "numpy==2.2.6", "soundfile>=0.12"]

@@ -38,7 +38,7 @@ def prepare(args):
     output=args.output.resolve()
     require(not output.exists(),'Use a new packet directory')
     output.mkdir(parents=True)
-    for name in ('benchmark.cpp','scheduling.h','run_macos.py','analyze.py'):
+    for name in ('benchmark.cpp','scheduling.h','graph.h','run_macos.py','analyze.py'):
         shutil.copyfile(HERE/name,output/name)
     shutil.copytree(source/'sdk',output/'sdk')
     # The official dylib uses this versioned install name. Keep regular files
