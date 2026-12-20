@@ -47,6 +47,12 @@ jobs:
       OMP_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
       OPENBLAS_NUM_THREADS: '1'
+      # Keep the matrix reductions and cached waveform checks on the same
+      # CPU paths on both AVX2 and AVX-512 hosts. Preserve test tolerances.
+      OPENBLAS_CORETYPE: Haswell
+      ATEN_CPU_CAPABILITY: avx2
+      ONEDNN_MAX_CPU_ISA: AVX2
+      MKL_ENABLE_INSTRUCTIONS: AVX2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -61,6 +67,17 @@ jobs:
           ffmpeg -hide_banner -filters | grep rubberband
           python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e '.[streaming,training,onnx,studio-eval,test]' numpy==2.2.6 onnx==1.19.1 build
+      - name: Record CPU math paths for numerical checks
+        run: |
+          grep -qw avx2 /proc/cpuinfo
+          lscpu | grep -E 'Architecture:|Model name:'
+          OPENBLAS_VERBOSE=2 python - <<'PY'
+          import numpy as np
+          import torch
+          print("PyTorch CPU capability", torch.backends.cpu.get_cpu_capability())
+          assert torch.backends.cpu.get_cpu_capability() == "AVX2"
+          np.testing.assert_array_equal(np.eye(8) @ np.eye(8), np.eye(8))
+          PY
       - name: Download the current release
         run: |
           python scripts/download_streaming_model.py

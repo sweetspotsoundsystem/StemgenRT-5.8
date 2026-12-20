@@ -22,6 +22,19 @@ with `ffmpeg -hide_banner -h filter=rubberband`.
 
 ## Checks
 
+On Linux x86-64 hosts with AVX2 support, reproduce the CI math settings
+by exporting these variables before starting the CPU test process.
+
+```bash
+export OPENBLAS_CORETYPE=Haswell ATEN_CPU_CAPABILITY=avx2
+export ONEDNN_MAX_CPU_ISA=AVX2 MKL_ENABLE_INSTRUCTIONS=AVX2
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+```
+
+Different vector kernels can change the last bits of bootstrap percentiles
+and small waveform residuals. These settings keep the same numerical checks
+across hosted runners. They apply only to the Linux CPU test job.
+
 Run the CPU suite and build both distributions:
 
 ```bash
