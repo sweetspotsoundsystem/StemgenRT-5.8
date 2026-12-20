@@ -2,6 +2,7 @@
 
 ## 0.9.0
 
+- License the Balanced model weights under CC BY-NC-SA 4.0.
 - Make Balanced the default ONNX and native model for one stereo mixer feed.
 - Return the first aligned sample in the first hop with 127 samples of
   alignment. Retain the previous aligned-block API and both earlier ABIs.

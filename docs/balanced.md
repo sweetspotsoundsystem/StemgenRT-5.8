@@ -49,8 +49,8 @@ The fixture generator uses the original synthetic test inputs and
 independent CPU PyTorch estimates. Compare the binary with
 `tests/fixtures/balanced-pytorch.bin`. The release metadata records the
 [ONNX download](../stemgenrt/streaming_models.json) and
-[native archive](../stemgenrt/balanced_native.json). Verify permissions in
-the [weights notice](../WEIGHTS-LICENSE.md) before distributing either.
+[native archive](../stemgenrt/balanced_native.json). Both sets of weights use
+[CC BY-NC-SA 4.0](../WEIGHTS-LICENSE.md).
 
 ## Integrate the native host
 

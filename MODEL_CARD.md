@@ -6,6 +6,9 @@ lower or mute individual instruments without access to the decks. Main
 in the plug-in is the delayed full input. Other carries the residual, so
 mistakes in the first three estimates can also be audible there.
 
+The [Balanced weights](WEIGHTS-LICENSE.md) use **CC BY-NC-SA 4.0**.
+The original software uses the MIT license.
+
 ## Signal timing
 
 Each call receives 128 samples per channel. The deployed graph emits
