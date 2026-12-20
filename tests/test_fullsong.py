@@ -1,3 +1,8 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -42,3 +47,33 @@ def test_moises_percussion_maps_to_other_and_missing_stems_are_silent():
     np.testing.assert_array_equal(mapped['other'], [[.75, .75, .75, .75, .25]] * 2)
     with pytest.raises(ValueError, match='unknown'):
         four_stems({'misspelled': np.ones((2, 3))})
+
+
+@pytest.mark.parametrize(("model", "alignment"), [("current", 127), ("v0.7.0", 128)])
+def test_benchmark_records_the_loaded_alignment(tmp_path, model, alignment):
+    import soundfile as sf
+
+    root = Path(__file__).resolve().parents[1]
+    specs = json.loads((root / "stemgenrt/streaming_models.json").read_text())
+    graph = specs[model]
+    track = tmp_path / "audio" / "short"
+    track.mkdir(parents=True)
+    signal = np.random.default_rng(12).uniform(-0.3, 0.3, (257, 2)).astype("float32")
+    sf.write(track / "mixture.wav", signal, 44100, subtype="FLOAT")
+    for stem in SOURCES:
+        sf.write(track / f"{stem}.wav", signal / 4, 44100, subtype="FLOAT")
+    out = tmp_path / "results"
+    subprocess.run(
+        [sys.executable, str(root / "scripts/benchmark_full_songs.py"),
+         "--reference-root", str(track.parent), "--onnx", str(root / "models" / graph["filename"]),
+         "--sha256", graph["sha256"], "--whole-song-only", "--output", str(out)],
+        check=True,
+    )
+    protocol = json.loads((out / "protocol.json").read_text())
+    result = json.loads((out / "summary.json").read_text())
+    assert protocol == result["protocol"]
+    assert protocol["graph_alignment_samples"] == alignment
+    assert protocol["algorithmic_latency_samples"] == 128 + alignment
+    assert protocol["model_sha256"] == graph["sha256"]
+    assert result["records"][0]["frames"] == len(signal)
+    assert np.isfinite(result["aggregate"]["overall"]["global_mean_db"])

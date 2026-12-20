@@ -54,7 +54,10 @@ def main():
     args.output.mkdir(parents=True)
     protocol = {'sample_rate': 44100, 'source_order': list(SOURCES),
                 'complete_songs': True, 'model_sha256': args.sha256,
-                'graph_alignment_samples': 128 if separator else 'already aligned estimates required',
+                'graph_alignment_samples': (separator.graph_alignment_samples if separator
+                                            else 'already aligned estimates required'),
+                'algorithmic_latency_samples': (separator.algorithmic_latency_samples
+                                                if separator else None),
                 'partial_last_hop': 'zero pad once', 'graph_flush_hops': 1,
                 'gain_fitting': False, 'delay_search': False, 'source_permutation': False,
                 'development_activity_gate': False, 'versions': versions,
