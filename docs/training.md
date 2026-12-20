@@ -6661,3 +6661,69 @@ separator, one stereo signal and one recurrent state per worker. Input
 acquisition and alignment still take 128 and 127 samples, respectively.
 At 44.1 kHz the signal delay is 5.782 ms. Each 128-sample callback still
 has a separate processing deadline of 2.9025 ms.
+
+## Training on the earlier part of each clip
+
+The `extension` trial continues the balanced separator. It asks how much
+a second training pass on previously unscored target intervals can add.
+It also changes the amount of history per training example. The comparison
+alone cannot separate the effects of more updates, different targets and
+shorter training history.
+
+Start from the complete final moving average of `balance`. Check its
+fingerprint against both the student and the new moving average. Initialize
+fresh AdamW moments and repeat the 2,240-update schedule on the registered
+GPU. Keep the assignment objective, gradient balancing, stem rotations,
+exposure levels and all seven independent stereo inputs per update.
+
+### Using the context for supervision
+
+Sample ranges include their left endpoint and exclude their right endpoint.
+
+| Pass | Context | Supervised samples |
+| --- | --- | --- |
+| Balance | [0, 88064) | [88064, 153600) |
+| Extension | [0, 22528) | [22528, 88064) |
+
+Use the same 16 pages and verify their audio fingerprints before training.
+Check the full 153,600-sample windows against recording bounds and interval
+exclusions. Check artist exclusions and held panels. Count exact repeats
+once and reject overlap between distinct windows. The 3,960 distinct
+prefix targets contain 259,522,560 samples per channel, about 98.1 minutes.
+They already contributed to recurrent state during the balance pass.
+
+Rebuild cuts and fades from the two original stereo recordings and their
+labels. Simply cropping the previous transition would omit its change.
+Align the trajectory to the new boundary. The incoming mix starts at
+sample 22,591 for a cut. A fade spans the full supervised interval.
+Apply identical gains to the stereo channels and the four labelled stems.
+Keep 176 real hops before the boundary. Select the louder instance of the
+designated exposure stem using the new targets, and record both energies.
+The separator sees a single stereo recording in every forward pass.
+
+### Verification and export
+
+Use the original registration and recovery protocol. The additional
+`balance_source` record identifies the completed plan by path and SHA-256.
+Bind its full model, endpoint, page receipts, previews and evaluations.
+Record the new target addresses, donor, mode and initial fingerprint in the
+recovery history. Repeat updates 2, 141, 1,121 and 2,101 from saved states.
+Check all 1,362 control inputs and the same five previews. Select the
+final moving average independent of the previews. Evaluation still uses
+88,064 samples of context. Timing requires a separate host measurement.
+
+```bash
+python -m stemgenrt.stem_extension_training fit \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_extension_training score \
+  --plan "$PLAN" --sha256 "$DIGEST" --output "$RECORDS"
+python -m stemgenrt.stem_extension_export \
+  --plan "$PLAN" --sha256 "$DIGEST" --endpoint-sha256 "$ENDPOINT_DIGEST" \
+  --arm extension --destination "$DESTINATION" --native
+```
+
+Omit `--native` for a float32 graph. Deployment uses one ordinary
+separator, one stereo signal and one recurrent state per worker. Input
+acquisition and alignment still take 128 and 127 samples, respectively.
+At 44.1 kHz the signal delay is 5.782 ms. Each 128-sample callback still
+has a separate processing deadline of 2.9025 ms.
