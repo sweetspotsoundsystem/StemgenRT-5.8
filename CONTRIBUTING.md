@@ -12,7 +12,7 @@ Use Python 3.12 or later. Install PyTorch 2.8.0 for your CPU or CUDA environment
 then install the development dependencies:
 
 ```bash
-python -m pip install -e '.[streaming,training,onnx,test]' build
+python -m pip install -e '.[streaming,training,onnx,studio-eval,test]' build
 python scripts/download_streaming_model.py
 python scripts/download_streaming_model.py --release v0.7.0
 ```

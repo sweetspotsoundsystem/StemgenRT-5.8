@@ -41,7 +41,7 @@ jobs:
 
   pipeline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CUDA_VISIBLE_DEVICES: ''
       OMP_NUM_THREADS: '1'
@@ -60,7 +60,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           ffmpeg -hide_banner -filters | grep rubberband
           python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -e '.[streaming,training,onnx,test]' numpy==2.2.6 onnx==1.19.1 build
+          python -m pip install -e '.[streaming,training,onnx,studio-eval,test]' numpy==2.2.6 onnx==1.19.1 build
       - name: Download the current release
         run: |
           python scripts/download_streaming_model.py
