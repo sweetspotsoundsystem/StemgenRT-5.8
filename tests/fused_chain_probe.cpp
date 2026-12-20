@@ -87,6 +87,38 @@ int main(int argc,char** argv) {
         check(!std::memcmp(first.data(),second.data(),first.size()*sizeof(float)) &&
               !std::memcmp(done.data(),again.data(),done.size()*sizeof(float)),
               "The parallel interface did not reproduce the single-thread result");
+        model.reset();
+        Chain::Job bass_job(model,1),vocal_job(model,2);
+        model.stage(bass_job,signal.data());
+        model.reset();
+        bass_job.compute();
+        check(!model.accept(bass_job,signal.data()),"Accepted a stale result after reset");
+        for(int i=0;i<n;++i){
+            const auto* x=signal.data()+256*i;
+            model.stage(bass_job,x);
+            model.stage(vocal_job,x);
+            check(!model.accept(vocal_job,x),"Accepted an unfinished result");
+            model.branch(0,x);
+            bass_job.compute();
+            auto other=std::array<float,256>{};
+            std::copy_n(x,256,other.data());
+            other[0]=x[0]==1.f?0.f:1.f;
+            check(!model.accept(bass_job,other.data()),"Accepted different input");
+            check(model.accept(bass_job,x) && !model.accept(bass_job,x),"Incorrect ownership");
+            if(i%2) {
+                vocal_job.compute();
+                check(model.accept(vocal_job,x),"Valid helper result lost");
+            }else model.branch(2,x);
+            model.join(x,second.data()+1024*i);
+            if(!(i%2)) {
+                vocal_job.compute();
+                check(!model.accept(vocal_job,x),"Late result entered a later hop");
+            }
+        }
+        const auto assisted=model.snapshot();
+        check(!std::memcmp(first.data(),second.data(),first.size()*sizeof(float)) &&
+              !std::memcmp(done.data(),assisted.data(),done.size()*sizeof(float)),
+              "The helper interface changed audio or recurrent state");
         for (const Vec* v:std::array<const Vec*,2>{&first,&done}) {
             for(float sample:*v) check(std::isfinite(sample),"Nonfinite result");
             std::cout.write(reinterpret_cast<const char*>(v->data()),v->size()*sizeof(float));

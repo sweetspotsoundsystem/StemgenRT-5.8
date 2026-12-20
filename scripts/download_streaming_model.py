@@ -1,4 +1,4 @@
-"""Download the exact released ONNX model shared with StemgenRT."""
+"""Download the versioned ONNX model matching the StemgenRT native weights."""
 
 import argparse
 import hashlib

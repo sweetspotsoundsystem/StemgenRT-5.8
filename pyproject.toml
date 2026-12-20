@@ -1,6 +1,6 @@
 [project]
 name = "StemgenRT"
-version = "0.8.0"
+version = "0.9.0"
 description = "StemgenRT-5.8 streaming music separation, training and export"
 authors = [{ name = "Axel Delafosse" }]
 maintainers = [{ name = "Axel Delafosse" }]

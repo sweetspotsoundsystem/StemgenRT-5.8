@@ -1,7 +1,7 @@
 """CPU inference for the released stereo, hop-128 ONNX model.
 
-This convenience API is synchronous and allocates memory. Use a dedicated
-worker when integrating it with audio playback; instances are not thread-safe.
+This synchronous convenience API allocates memory. Each instance owns one
+stream. Use the native host for real-time playback.
 """
 
 from hashlib import sha256
@@ -21,14 +21,15 @@ SOURCE_ORDER = ("drums", "bass", "vocals", "other")
 class StreamingSeparator:
     """Separate float32 audio at 44.1 kHz, preserving every recurrent state.
 
-    The current model has thirteen independent Drums/Bass/Vocals states.
-    Existing local v0.6.2 eight-state copies remain supported with their explicit
-    checksum; legacy downloads have been withdrawn pending rights review.
+    Balanced has fifteen states and emits samples at 127-sample alignment.
+    The v0.7.0 thirteen-state and v0.6.2 eight-state models remain supported
+    with their explicit checksums and 128-sample alignment.
     Custom exports require an explicit checksum and one of these exact ABIs.
 
-    ``process_chunk`` accepts [2, 128] and returns [4, 2, 128], aligned to
-    the previous input hop. Its first result after reset is ``None``.
-    ``flush`` emits the last pending hop and resets the stream.
+    ``process_inline`` returns every raw [4, 2, 128] hop immediately.
+    ``process_chunk`` preserves the aligned previous-hop API, including
+    a first result of ``None``. Call ``reset`` before switching modes.
+    ``flush`` emits the remaining samples and resets the stream.
     """
 
     def __init__(self, model_path, *, sample_rate=SAMPLE_RATE, expected_sha256=MODEL_SHA256):
@@ -38,11 +39,8 @@ class StreamingSeparator:
                 or any(character not in "0123456789abcdef" for character in expected_sha256)):
             raise ValueError("expected_sha256 must be a lowercase SHA-256 digest")
         path = Path(model_path)
-        digest = sha256()
-        with path.open("rb") as stream:
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(block)
-        if digest.hexdigest() != expected_sha256:
+        model_bytes = path.read_bytes()
+        if sha256(model_bytes).hexdigest() != expected_sha256:
             raise ValueError("Model SHA-256 differs from the expected model")
 
         import onnxruntime as ort
@@ -56,7 +54,7 @@ class StreamingSeparator:
         options.add_session_config_entry("session.inter_op.allow_spinning", "0")
         options.add_session_config_entry("mlas.disable_kleidiai", "1")
         self._session = ort.InferenceSession(
-            str(path), sess_options=options, providers=["CPUExecutionProvider"]
+            model_bytes, sess_options=options, providers=["CPUExecutionProvider"]
         )
         actual_inputs = {node.name: tuple(node.shape) for node in self._session.get_inputs()}
         pinned = next((model for model in _MODELS.values()
@@ -67,6 +65,7 @@ class StreamingSeparator:
             states = {name: tuple(shape) for name, shape in contract["states"].items()}
             if actual_inputs == {"audio_chunk": (1, 2, 128), **states}:
                 self._state_shapes = states
+                self._alignment = contract.get("graph_alignment_samples", HOP_SAMPLES)
                 break
         if self._state_shapes is None:
             raise ValueError("Model streaming interface differs")
@@ -76,16 +75,37 @@ class StreamingSeparator:
         for nodes, expected in ((self._session.get_inputs(), inputs),
                                 (self._session.get_outputs(), outputs)):
             actual = {node.name: tuple(node.shape) for node in nodes}
-            if actual != expected or any(node.type != "tensor(float)" for node in nodes):
+            if len(nodes) != len(expected) or actual != expected or any(node.type != "tensor(float)" for node in nodes):
                 raise ValueError("Model streaming interface differs")
+        if self._alignment == 127:
+            # The raw comparison graph shares these tensor shapes but emits
+            # different samples. It cannot be treated as an inline export.
+            metadata = self._session.get_modelmeta().custom_metadata_map
+            architecture = json.loads(metadata.get("stemgenrt.experimental", "{}")).get("architecture", {})
+            if (architecture.get("embedded_inline_output") is not True
+                    or architecture.get("graph_alignment_samples") != 127
+                    or architecture.get("algorithmic_latency_samples") != 255
+                    or architecture.get("added_buffer_samples") != 0):
+                raise ValueError("Expected the embedded inline streaming interface")
         self._output_names = list(outputs)
         self.reset()
+
+    @property
+    def graph_alignment_samples(self):
+        """Leading output samples to discard when using process_inline."""
+        return self._alignment
+
+    @property
+    def algorithmic_latency_samples(self):
+        """One input hop plus graph alignment, excluding host and device I/O."""
+        return HOP_SAMPLES + self._alignment
 
     def reset(self):
         """Clear every state after a seek, input gap, or new audio stream."""
         self._state = {name: np.zeros(shape, dtype=np.float32)
                        for name, shape in self._state_shapes.items()}
-        self._pending = False
+        self._mode = None
+        self._carry = None
 
     @staticmethod
     def _audio(audio):
@@ -96,39 +116,60 @@ class StreamingSeparator:
             raise ValueError("Audio must contain only finite samples")
         return np.ascontiguousarray(audio)
 
-    def process_chunk(self, audio):
-        """Advance one complete hop; return None only for initial pre-roll.
-
-        Input and inference errors reset all state before being raised.
-        No input gain normalization or output confidence fade is applied.
-        """
+    def _advance(self, audio, mode):
         try:
+            if self._mode is not None and self._mode != mode:
+                raise ValueError("Reset before changing streaming mode")
             audio = self._audio(audio)
             if audio.shape[1] != HOP_SAMPLES:
-                raise ValueError("process_chunk requires exactly 128 samples")
+                raise ValueError("A streaming hop requires exactly 128 samples")
             values = self._session.run(
                 self._output_names, {"audio_chunk": audio[None], **self._state}
             )
             if not all(np.isfinite(value).all() for value in values):
                 raise RuntimeError("Model returned non-finite output or state")
-            valid = self._pending
             self._state = dict(zip(self._state_shapes, values[1:]))
-            self._pending = True
-            return values[0][0] if valid else None
+            self._mode = mode
+            return values[0][0]
         except Exception:
             self.reset()
             raise
 
+    def process_inline(self, audio):
+        """Run one stereo hop without an extra output queue or level changes.
+
+        Discard graph_alignment_samples once at startup. Append flush() once
+        and remove any padding from the last input hop.
+        """
+        return self._advance(audio, "inline")
+
+    def process_chunk(self, audio):
+        """Return the previous complete aligned hop, or None during startup."""
+        pending = self._mode is not None
+        wave = self._advance(audio, "aligned")
+        if self._alignment == HOP_SAMPLES:
+            return wave if pending else None
+        # Balanced already emits the first sample of the current input hop.
+        # Keep it for the next aligned block instead of discarding it.
+        previous = self._carry
+        self._carry = wave[..., self._alignment:].copy()
+        if previous is None:
+            return None
+        return np.concatenate((previous, wave[..., :self._alignment]), axis=-1)
+
     def flush(self):
-        """Emit the final pending hop with one zero hop, then clear state.
+        """Emit the last aligned hop or the inline tail, then clear state.
 
         Returns None for an empty stream or a repeated flush. Trim the result
         to the real input length if the caller padded the final input hop.
         """
-        if not self._pending:
+        if self._mode is None:
             return None
         try:
-            return self.process_chunk(np.zeros((2, HOP_SAMPLES), dtype=np.float32))
+            silence = np.zeros((2, HOP_SAMPLES), dtype=np.float32)
+            if self._mode == "inline":
+                return self.process_inline(silence)[..., :self._alignment]
+            return self.process_chunk(silence)
         finally:
             self.reset()
 
@@ -149,10 +190,8 @@ class StreamingSeparator:
                 chunk = audio[:, offset:offset + HOP_SAMPLES]
                 if chunk.shape[1] < HOP_SAMPLES:
                     chunk = np.pad(chunk, ((0, 0), (0, HOP_SAMPLES - chunk.shape[1])))
-                output = self.process_chunk(chunk)
-                if output is not None:
-                    rendered.append(output)
+                rendered.append(self.process_inline(chunk))
             rendered.append(self.flush())
-            return np.concatenate(rendered, axis=-1)[..., :frames]
+            return np.concatenate(rendered, axis=-1)[..., self._alignment:self._alignment + frames]
         finally:
             self.reset()

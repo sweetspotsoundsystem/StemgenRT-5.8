@@ -1,91 +1,77 @@
-# StemgenRT independent models
+# StemgenRT Balanced
 
-Maintainer: Axel Delafosse. Software 0.8.0 uses the byte-identical v0.7.0 weights.
-The manuscript is a private draft; no public paper link or DOI is available yet.
+Balanced is the default model in version 0.9.0. It takes **one stereo mixer
+feed** at 44.1 kHz and produces Drums, Bass, Vocals and Other. A DJ can
+lower or mute individual instruments without access to the decks. Main
+in the plug-in is the delayed full input. Other carries the residual, so
+mistakes in the first three estimates can also be audible there.
 
-## Intended use and interface
+## Signal timing
 
-Research on streaming music separation and interactive stem playback at stereo
-44.1 kHz. The graph consumes 128 samples and thirteen persistent FP32 states per
-call. Drums, Bass and Vocals have separate learned parameters; Other is the
-aligned mixture minus their estimates. See [architecture](docs/independent-stems.md).
-There are 7,866,572 parameters and approximately 13.25 million dense MACs per hop.
+Each call receives 128 samples per channel. The deployed graph emits
+estimates aligned 127 samples behind the input. Including acquisition
+gives 255 samples or **5.782 ms**. A 128-sample callback has 2.9025 ms
+to complete. Hardware I/O, the host's own buffering and other plug-ins
+can add delay. Use the [interface guide](models/README.md) for the exact
+state shapes, streaming lifecycle and earlier graph versions.
 
-The graph alignment is 128 samples. Model algorithmic latency under the
-synthesis-frame convention is 256 samples (5.805 ms). Separately, the asynchronous
-plugin reports 256 samples of PDC at a 128-sample host buffer. Including its queue
-under the synthesis-frame convention gives 384 samples (8.707 ms). None is an
-audio-interface round-trip latency. Runtime qualification is specific to each
-machine, host, buffer and build. Windows remains experimental.
+## Development results
 
-## Training inventory and provenance
+The following scores pool squared energy across stereo channels, time and
+all four reference stems before taking ten times the base-ten logarithm
+of the ratio of signal energy to error energy. Larger values mean less
+waveform error. These scores use the fitted FP32 models.
 
-Each model was trained from scratch for 40,000 updates, using the final parameter
-EMA, with no teacher loss or inherited legacy weights. Sampling gives equal
-probability to 83 MUSDB18-HQ songs and 218 prepared MoisesDB songs, then samples
-uniformly within the chosen group. The MUSDB count excludes fourteen development
-songs and three recordings missing from the local copy: Chris Durban – Celebrate,
-Hop Along – Sister Cities, and Leaf – Wicked. These omissions were availability
-issues, not a quality filter. The Moises inventory removed one exact duplicate:
-Firefly – Up Close And Personal matched Firefly – The Long Way in all five WAVs.
-
-[The portable prepared inventory](configs/released-training-inventory.json)
-records song names, file hashes and crop activity metadata. Native training
-checkpoints are not currently distributed; the published inference artifact is
-ONNX. The historical raw Moises conversion script has not been recovered.
-[The reference preparation tool](docs/benchmark.md) documents its own conversion
-policy and does not claim byte-equivalent historical reconstruction.
-
-Dataset credits: Z. Rafii et al., [MUSDB18-HQ](https://zenodo.org/records/3338373)
-(2019); I. Pereira, F. Araújo, F. Korzeniowski and R. Vogl,
-[MoisesDB](https://arxiv.org/abs/2307.15913) (2023).
-Code is MIT; weights have [separate terms and unresolved third-party rights
-questions](WEIGHTS-LICENSE.md). Dataset audio is not redistributed here.
-Legacy v0.6.x baselines additionally used third-party audio with incompletely
-documented provenance. Their plugin release attachments and model download link
-have been withdrawn pending rights review. Historical baseline results and local
-compatibility metadata remain; this does not erase copies in Git/LFS history.
-
-## Frozen quality results
-
-All 50 complete MUSDB18-HQ test songs are included. Museval 0.4.1 uses BSS Eval v4,
-median frames then median songs; whole-song SDR averages the per-song MDX/Demucs
-energy-ratio score. Both average four sources for the overall value. There is no
-gain fit, delay search, clipping or development activity gate in the latter score.
-
-| Source | Museval SDR | Whole-song SDR | Change from v0.6.2, paired 95% interval |
+| Model | 426 passages | 230 with all four stems active | 12 continuous minutes |
 | --- | ---: | ---: | ---: |
-| Drums | 4.893 | 5.431 | +0.183 [−0.028, +0.384] |
-| Bass | 4.073 | 3.846 | +0.133 [−0.147, +0.433] |
-| Vocals | 5.179 | 5.462 | +1.149 [+0.919, +1.393] |
-| Other | 2.357 | 2.430 | −0.504 [−1.008, −0.095] |
-| Overall | 4.125 | 4.292 | +0.240 [+0.012, +0.453] |
+| Independent v0.7 | 5.027 dB | 5.285 dB | 5.059 dB |
+| Starting attention model | 5.426 dB | 5.738 dB | 5.383 dB |
+| Balanced | **6.328 dB** | **6.118 dB** | **6.375 dB** |
 
-Intervals use 10,000 paired song bootstrap draws, seed 20261025, percentile
-endpoints, with the same sampled songs for all sources. They describe song
-variation for these two endpoints, not uncertainty over training runs or
-simultaneous coverage of all comparisons. Vocals improve on 47/50 songs.
-Drums and Bass intervals include zero. Other's median change is −0.200 dB;
-the two largest declines account for about 55% of its net mean decline.
-The comparator differs in architecture, capacity, precision and training history.
-These results do not isolate a causal benefit of independent models.
+Compared with the starting attention model, 145 of 213 artists improved
+on the short passages. The median change was +0.172 dB. All twelve
+one-minute intervals improved on the continuous set. The pooled
+improvement of +0.992 dB corresponds to 20.42% less squared error.
+The twelve-minute per-stem gains were +0.952 dB for Drums, +0.630 dB
+for Bass, +0.599 dB for Vocals and +1.623 dB for Other.
 
-Controlled absent/isolated-source comparisons are also confounded: the joint
-comparator trained with vocal-absent and vocal-only views, while specialists
-received views for their own target. Do not interpret Drums/Bass controlled-view
-differences as a matched ablation. Clipping occurred in 67–89% of training
-updates and 92–96% of the final 10,000 updates. These frequencies do not measure
-each loss term's contribution to the gradient.
+These are development comparisons on repeatedly evaluated material.
+The 230 passages are a subset of the 426. The continuous set tests
+state across transitions and reuses development material. These numbers
+cannot be compared directly to the full-song museval scores in the
+[previous model card](docs/independent-model-card.md). The candidate
+missed some prespecified quality checks on busy passages, individual
+sources and isolated controls. It can sound worse on specific cuts,
+mutes or solos. An independent holdout and a new blind listening test
+remain open.
 
-## Limits and reproducibility
+## How it was trained
 
-Residual Other can deteriorate even when the learned targets improve. Listening
-reports are informal. No blinded population study is claimed. The development
-panel was repeatedly consulted and the test collection evaluated previously;
-the frozen run does not make the whole research process benchmark-blind.
+The model updates three specialist networks and a joint output correction.
+The training objective balances gradients from ordinary music and
+interventions such as muting or exposing individual sources. The final
+stage used 2,240 GPU optimizer updates on 175 scheduled source recordings
+from 70 artists. The source schedule included 108 MoisesDB examples,
+35 MUSDB18-HQ examples and 32 commercial training recordings. These
+counts describe the final schedule only. The parent specialists and
+intermediate training stages used their own inventories.
 
-Use [the full-song scorer and preparation instructions](docs/benchmark.md),
-[training/recovery recipes](docs/training.md) and the plugin's
-[machine-specific runtime evidence](https://github.com/sweetspotsoundsystem/stemgen-rt/blob/main/docs/parallel-workers.md).
-The exact graph SHA-256 is
-`0a49388dd2a47986ab9a161c8764c22853b4d601c188ac052eb530f076d513c7`.
+See the [training and recovery guide](docs/training.md#balancing-music-and-physical-controls),
+[export identities](docs/balanced.md) and [weights notice](WEIGHTS-LICENSE.md).
+The original recordings, local plans, optimizer states and recovery
+checkpoints are excluded from the source distributions.
+
+Dataset credits include Z. Rafii et al., [MUSDB18-HQ](https://zenodo.org/records/3338373)
+(2019) and I. Pereira, F. Araújo, F. Korzeniowski and R. Vogl,
+[MoisesDB](https://arxiv.org/abs/2307.15913) (2023).
+
+## Runtime limits
+
+The single-file ONNX model uses FP32. The Windows native runtime packs
+selected matrices to binary16 and keeps arithmetic and state in FP32.
+The packed version changed pooled waveform SDR by −0.000067 dB compared
+with the FP32 native reference on 52 transitions. The plug-in applies
+a linked confidence envelope to the three retained stems and rebuilds
+Other from Main. Timing is specific to a CPU, build, host and buffer
+configuration. A standalone measurement cannot establish device or DAW
+performance. Test on the intended hardware before a live set.

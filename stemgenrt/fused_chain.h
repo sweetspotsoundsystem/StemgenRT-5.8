@@ -3,6 +3,7 @@
 #include "band_state_transfer.h"
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 
 namespace stemgenrt::fused {
@@ -18,6 +19,7 @@ class Chain {
     alignas(64) std::array<std::array<float,256>,3> stems_{};
     alignas(64) std::array<float,256> prior_{};
     unsigned bank_=0;
+    std::uint64_t generation_=0;
     static void buffers(const float* x,const float* y){
         check(x && y,"Null audio buffer");
         const auto a=reinterpret_cast<std::uintptr_t>(x);
@@ -36,12 +38,63 @@ public:
         reset();
     }
     void reset(){
+        ++generation_;
         for(auto& both:banks_)for(auto& b:both)
             for(auto& v:b)std::fill(v.begin(),v.end(),0.f);
         head_->clear();
         bank_=0;
         prior_.fill(0.f);
         for(auto& s:stems_)s.fill(0.f);
+    }
+    // Optional nonblocking helper interface. A job owns all mutable buffers
+    // and references only the immutable FFT tables of its parent. Construct
+    // it outside playback and stop all helpers before destroying the Chain.
+    // The host must grant exclusive ownership of the job to one thread at a
+    // time. The helper only calls compute(). Neither reset nor join touches
+    // any outstanding job.
+    class Job {
+        friend class Chain;
+        const Chain* owner_;
+        int index_;
+        Worker worker_;
+        State before_,after_;
+        std::array<float,256> input_{},samples_{};
+        std::uint64_t generation_=0;
+        bool staged_=false,complete_=false;
+    public:
+        Job(Chain& owner,int index):owner_(&owner),index_(index),
+            worker_((*owner.workers_)[index]),before_(worker_.make_state()),
+            after_(worker_.make_state()){}
+        Job(const Job&)=delete;
+        Job& operator=(const Job&)=delete;
+        void compute() noexcept {
+            if(!staged_)return;
+            staged_=false;
+            try{
+                worker_.process(input_.data(),before_,after_,samples_.data());
+                complete_=true;
+            }catch(...){complete_=false;}
+        }
+    };
+    void stage(Job& job,const float* x) const {
+        check(job.owner_==this && x,"Wrong worker job or input");
+        const auto& state=banks_[job.index_][bank_];
+        for(std::size_t j=0;j<state.size();++j)
+            std::copy(state[j].begin(),state[j].end(),job.before_[j].begin());
+        std::copy_n(x,256,job.input_.data());
+        job.generation_=generation_;
+        job.complete_=false;
+        job.staged_=true;
+    }
+    // If the host has no result or accept returns false, run the same branch
+    // locally. The live state only advances once, when all branches join.
+    bool accept(Job& job,const float* x) noexcept {
+        if(job.owner_!=this || !job.complete_ || generation_!=job.generation_
+           || !x || std::memcmp(job.input_.data(),x,256*sizeof(float)))return false;
+        job.complete_=false;
+        banks_[job.index_][1-bank_].swap(job.after_);
+        stems_[job.index_]=job.samples_;
+        return true;
     }
     // Optional parallel interface. Submit each index 0, 1, 2 exactly once
     // with the SAME immutable stereo block. Wait for all three completions
@@ -67,6 +120,7 @@ public:
         head_->process_inline(prior_.data(),x,stems,tails,wave,old,current,local,y);
         std::copy_n(x,256,prior_.data());
         bank_=1-bank_;
+        ++generation_;
     }
     std::size_t matrix_bytes()const{return workers_->matrix_resident_bytes;}
     // Outside the callback. Lay out the state exactly as the 15 graph tensors.

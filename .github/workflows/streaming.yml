@@ -35,6 +35,7 @@ jobs:
       - name: Download and authenticate the released model
         run: |
           python scripts/download_streaming_model.py
+          python scripts/download_streaming_model.py --release v0.7.0
       - name: Check independent waveform parity and streaming lifecycle
         run: python -m pytest tests/test_streaming.py tests/test_download_streaming_model.py -q
 
@@ -63,6 +64,7 @@ jobs:
       - name: Download the current release
         run: |
           python scripts/download_streaming_model.py
+          python scripts/download_streaming_model.py --release v0.7.0
       - name: Check model, losses, data, recovery, export and evaluation
         run: python -m pytest -q
       - name: Build distributions and reject archived code

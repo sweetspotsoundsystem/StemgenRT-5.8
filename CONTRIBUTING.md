@@ -1,10 +1,10 @@
 # Contributing
 
-StemgenRT 0.8.0 retains the independent Drums/Bass/Vocals models introduced in 0.7.0, with residual Other,
-13 states, stereo 44.1 kHz input and 128-sample hops. Keep model definitions
-together with matching training, data, objectives, recovery, evaluation and
-export support. Preserve the legacy eight-state API for existing checkpoints.
-See [the architecture guide](docs/independent-stems.md).
+StemgenRT 0.9.0 uses Balanced by default. It preserves one stereo input,
+128-sample hops, 44.1 kHz and residual Other. The model has fifteen
+persistent states. Keep all matching model, training, loss, data, recovery,
+evaluation and export support together. Retain the earlier thirteen-state
+and eight-state APIs. See the [Balanced release guide](docs/balanced.md).
 
 ## Development setup
 
@@ -14,6 +14,7 @@ then install the development dependencies:
 ```bash
 python -m pip install -e '.[streaming,training,onnx,test]' build
 python scripts/download_streaming_model.py
+python scripts/download_streaming_model.py --release v0.7.0
 ```
 
 Data augmentation tests require FFmpeg with the `rubberband` filter. Check it
@@ -45,7 +46,7 @@ download URL, checksum and matching waveform fixtures together.
 
 Describe the user-visible change and validation in the pull request. Use a
 squash merge for a focused release change. Python package versions are separate
-from the model's 5.8 ms latency suffix; version 0.8.0 matches plugin v0.8.0.
+from the model's 5.8 ms latency suffix; version 0.9.0 matches plugin v0.9.0.
 
 
 ## Comparing a research update
