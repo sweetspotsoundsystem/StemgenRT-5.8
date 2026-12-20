@@ -11,8 +11,8 @@
   "headers": {
     "band_state_transfer.h": "41c40bb6c8f86e046b3157d0c987413ca0f896907989ad71f396df582d872ab9",
     "fixed_fourier.h": "5a21866bb7e170dee24addeabd6fc972b99f1b6251172c6c5232b37fd8385922",
-    "fused_chain.h": "e87bbf5238c9a4f57023e20aab62c347663201cdd31800ac6a3458a4c37391d6",
-    "fused_specialists.h": "a179356139f9cf9e8a9c3c1e95e516f0feea0f634ba72ca7751bb6264ee92a72",
+    "fused_chain.h": "94719765e98f27569d562826ef9de0a8b71e66ff08e520c04e93757fb3e90a5c",
+    "fused_specialists.h": "cd635b35342150bf951b13b6c61f78150243c5421f15e5c4d120cefa3b262cc6",
     "hop_transfer.h": "a226ea5e47bd567812f9e8d0568ceaa457da6400d2e0302d6f6e3a3b623a5d6e",
     "stem_attention_transfer.h": "57ec08ddc16a6dba580e8841df335a51261f686ecaca4707184d73709d11d3a6"
   },

@@ -491,6 +491,11 @@ struct Worker {
         }
     }
     void advance(const State& before,State& after) noexcept {
+        auto local=[]() noexcept {return false;};
+        advance_until(before,after,local);
+    }
+    template<class Claim>
+    bool advance_until(const State& before,State& after,Claim& claimed) noexcept {
         for(int j=0;j<2;++j){
             auto& layer=layers[j];
             const int size=width*nb;
@@ -498,14 +503,19 @@ struct Worker {
             layer.local.process(bands.data(),before[1].data()+size*j,local);
             for(int i=0;i<size;++i)bands[i]+=local[i];
             for(int i=0;i<nb;++i)normalize(bands.data()+i*width,width,layer.ln);
+            if(claimed())return true;
             layer.to_global(bands.data(),shared.data());
+            if(claimed())return true;
             float* global=after[2].data()+depth*j;
             layer.global.process(shared.data(),before[2].data()+depth*j,global);
             for(int i=0;i<depth;++i)shared[i]+=global[i];
             normalize(shared.data(),depth,layer.gn);
+            if(claimed())return true;
             layer.to_bands(shared.data(),scratch.data());
             for(int i=0;i<size;++i)bands[i]+=scratch[i];
+            if(claimed())return true;
         }
+        return false;
     }
     void decode(const float* stereo,const State& before,State& after,float* emitted) noexcept {
         for(int band=0;band<nb;++band){
@@ -570,10 +580,18 @@ struct Worker {
     // All three workers must be given the same 2 x 128 stereo hop. Input,
     // output and the two state banks must be distinct. No future samples.
     void process(const float* stereo,const State& before,State& after,float* emitted){
+        process_until(stereo,before,after,emitted,[]() noexcept {return false;});
+    }
+    // The owner may replace all destination state and samples with the
+    // finished result for this same hop. Never use a partial local result.
+    template<class Claim>
+    void process_until(const float* stereo,const State& before,State& after,float* emitted,Claim claimed){
+        static_assert(std::is_nothrow_invocable_r_v<bool,Claim&>);
+        if(claimed())return;
         check(stereo && emitted && stereo!=emitted && &before!=&after && valid(before) && valid(after),
               "Incorrect worker buffers");
         analyze(before[0],stereo);
-        advance(before,after);
+        if(claimed() || advance_until(before,after,claimed))return;
         decode(stereo,before,after,emitted);
         for(int s=0;s<2;++s){
             const int start=s*hist;

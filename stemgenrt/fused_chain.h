@@ -96,6 +96,19 @@ public:
         stems_[job.index_]=job.samples_;
         return true;
     }
+    // Complete a branch without waiting. If the helper is still busy,
+    // begin the same work locally. At fixed computation boundaries a
+    // completed same-generation job can replace all local outputs at once.
+    // ready() must return true only after reacquiring exclusive ownership.
+    template<class Ready>
+    void resolve(Job& job,const float* x,Ready ready){
+        static_assert(std::is_nothrow_invocable_r_v<bool,Ready&>);
+        check(job.owner_==this && x,"Wrong worker job or input");
+        const int j=job.index_;
+        auto& v=banks_[j];
+        (*workers_)[j].process_until(x,v[bank_],v[1-bank_],stems_[j].data(),
+            [&]() noexcept {return ready() && accept(job,x);});
+    }
     // Optional parallel interface. Submit each index 0, 1, 2 exactly once
     // with the SAME immutable stereo block. Wait for all three completions
     // before join(). No branch of the next hop may start until join() returns.

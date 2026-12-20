@@ -71,9 +71,14 @@ correction and commits one state transition. Invoke it once per hop.
 A low-latency host may construct a `Chain::Job` for each helper at setup.
 Stage a private input and state copy while the job is exclusively owned
 by the callback. Hand ownership to the worker to call `compute`. Only
-reacquire a completed job. If it is unavailable or `accept` rejects it,
-compute that branch immediately on the calling thread. A reset or committed
-hop invalidates every earlier job. Stop and join the worker threads before
+reacquire a completed job. Call `resolve(job, input, ready)` on the audio
+thread with a nonblocking, non-throwing ownership test. It starts the same
+calculation locally if necessary. At fixed points in the calculation it
+can accept a complete result, replacing all local samples and state together.
+If the helper is still busy or the input or generation differs, the local
+calculation finishes without waiting. The simpler `accept` interface is also
+available to check once before calling `branch`. A reset or committed hop
+invalidates every earlier job. Stop and join the worker threads before
 destroying the parent chain. The [C++ probe](../tests/fused_chain_probe.cpp)
 compares the serial, parallel and late-helper paths sample for sample,
 including all 30,688 recurrent values.

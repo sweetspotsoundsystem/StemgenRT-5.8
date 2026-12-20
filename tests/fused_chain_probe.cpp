@@ -105,15 +105,16 @@ int main(int argc,char** argv) {
             other[0]=x[0]==1.f?0.f:1.f;
             check(!model.accept(bass_job,other.data()),"Accepted different input");
             check(model.accept(bass_job,x) && !model.accept(bass_job,x),"Incorrect ownership");
-            if(i%2) {
-                vocal_job.compute();
-                check(model.accept(vocal_job,x),"Valid helper result lost");
-            }else model.branch(2,x);
+            // Force ownership changes at each possible point in the
+            // redundant local branch, including after it has completed.
+            const int take=i%12;
+            int polls=0;
+            if(take!=11)vocal_job.compute();
+            model.resolve(vocal_job,x,[&]() noexcept {return polls++==take;});
+            check(polls==std::min(take+1,10),"Unbounded or missed hand-off");
             model.join(x,second.data()+1024*i);
-            if(!(i%2)) {
-                vocal_job.compute();
-                check(!model.accept(vocal_job,x),"Late result entered a later hop");
-            }
+            if(take==11)vocal_job.compute();
+            check(!model.accept(vocal_job,x),"Late result entered a later hop");
         }
         const auto assisted=model.snapshot();
         check(!std::memcmp(first.data(),second.data(),first.size()*sizeof(float)) &&
