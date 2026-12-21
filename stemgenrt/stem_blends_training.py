@@ -177,7 +177,7 @@ class BlendTrial(paired.WorkerTrial):
                     exposure=(role,level,int(which.item())),page=(step-1)//BATCHES,
                     codes={k:task.assignment(step,self.training_arm(k)) for k in self.recipe.arms})
 
-    def fit(self,p,h,out,peers):
+    def fit(self,p,h,out,peers,*,trajectory=monitor):
         require_cuda(p)
         methods=("release","start",*self.recipe.arms)
         state=out/"recovery.pt"
@@ -193,9 +193,9 @@ class BlendTrial(paired.WorkerTrial):
             logical=seal(previous)
             del previous
             systems,history,replays=self.restore(p,peers,state,digest,h,pins)
-            monitor.verify(p,h,out,cursor-1,methods=methods)
-            if cursor in monitor.MARKS:
-                monitor.measure(p,h,out,peers,systems[1],cursor,logical,methods=methods)
+            trajectory.verify(p,h,out,cursor-1,methods=methods)
+            if cursor in trajectory.MARKS:
+                trajectory.measure(p,h,out,peers,systems[1],cursor,logical,methods=methods)
         else:
             systems,history,replays=self.new(p,peers),[],[]
             pins=[]
@@ -238,8 +238,8 @@ class BlendTrial(paired.WorkerTrial):
                 del snapshot
                 print("Completed",step,[(k,round(v[0],6)) for k,v in row["values"].items()],
                       "peak",torch.cuda.max_memory_allocated(),flush=True)
-                if step in monitor.MARKS:
-                    monitor.measure(p,h,out,peers,systems[1],step,logical,methods=methods)
+                if step in trajectory.MARKS:
+                    trajectory.measure(p,h,out,peers,systems[1],step,logical,methods=methods)
         require_cuda(p)
         previous=self.checked(state,sha(state),h)
         if (previous["step"]!=TOTAL or [r["step"] for r in replays]!=list(REPLAYS)
@@ -247,10 +247,10 @@ class BlendTrial(paired.WorkerTrial):
                 or data.inventory(p,h,out,TOTAL)!=pins or [x["batch"] for x in previous["history"]]!=p["order"]):
             raise ArithmeticError("Incomplete complementary blend study")
         logical=seal(previous)
-        trajectory=monitor.verify(p,h,out,TOTAL,logical,methods=methods)
+        trajectory_pins=trajectory.verify(p,h,out,TOTAL,logical,methods=methods)
         endpoint=dict(plan_sha256=h,parents=core.data.RELEASE,device="cuda:0",gpu_uuid=p["gpu_uuid"],
               feature_sha256=pins,optimizer_updates=TOTAL*len(self.recipe.arms),repeated_updates=len(self.recipe.arms)*len(REPLAYS),
-              recovery_sha256=sha(state),replays=replays,logical_state=logical,trajectory=trajectory,
+              recovery_sha256=sha(state),replays=replays,logical_state=logical,trajectory=trajectory_pins,
               ema={k:checkpoint.state_sha256(v) for k,v in previous["ema"].items()})
         if len(set(endpoint["ema"].values()))!=len(self.recipe.arms):
             raise ArithmeticError("Fitted weights coincide")

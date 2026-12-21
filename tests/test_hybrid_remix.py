@@ -348,7 +348,32 @@ def test_shared_filter_repeated_from_same_summary(arm):
     assert outputs.shape==(2,7,2,3,68)
     assert bool((outputs.abs()<=net.scale).all())
     assert bool(outputs.any())==(arm!="spectral")
-    assert torch.equal(outputs,outputs[:,0:1].expand_as(outputs))
+    # Repeating a call must be exact. Within a dense product, BLAS can use
+    # different accumulation orders for interior rows and the final tile.
+    assert torch.equal(outputs, net.coefficients(x.expand(-1, 7, -1)))
+    read, write = net.projection
+    hidden = torch.nn.functional.linear(x.double(), read.weight.double(), read.bias.double())
+    values = torch.nn.functional.linear(torch.nn.functional.silu(hidden),
+                                        write.weight.double(), write.bias.double())
+    expected = values.tanh().reshape(2, 1, 2, 3, 68) * net.scale.double()
+    if arm == "spectral":
+        expected.zero_()
+    # Check every position against a single FP64 projection of each input.
+    assert outputs.dtype == torch.float32
+    torch.testing.assert_close(outputs.double(), expected.expand_as(outputs),
+                               rtol=0., atol=torch.finfo(torch.float32).eps)
+
+    # A single nonzero power-of-two weight per output removes reduction
+    # roundoff, so sharing across all seven positions must be bitwise exact.
+    for layer in net.projection:
+        layer.weight.zero_()
+        layer.bias.zero_()
+        index = torch.arange(layer.out_features)
+        layer.weight[index, index % layer.in_features] = .5
+    exact = net.coefficients(x.expand(-1, 7, -1))
+    assert bool(exact.any()) == (arm != "spectral")
+    assert torch.equal(exact[0], exact[1]) == (arm == "spectral")
+    assert torch.equal(exact, exact[:, :1].expand_as(exact))
     assert net.crossfade[0]==0 and net.crossfade[-1]==1
     assert torch.all(net.crossfade[1:]>net.crossfade[:-1])
     torch.testing.assert_close(net.crossfade+net.crossfade.flip(0),torch.ones(128),atol=1.e-7,rtol=0.)
