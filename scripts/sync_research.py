@@ -87,8 +87,8 @@ def main():
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("--production-root", type=Path, required=True)
     parser.add_argument("--active-plan", type=Path, required=True)
-    parser.add_argument("--extra-source", type=Path, action="append", default=[],
-                        help="Additional selected source or JSON file; repeat as needed. "
+    parser.add_argument("--extra-source", type=Path, action="extend", nargs="+", default=[],
+                        help="One or more selected source or JSON files. The option can be repeated. "
                              "Relative paths are resolved against --source-root")
     parser.add_argument("--manifest", type=Path, required=True,
                         help="Local review artifact outside the public checkout")

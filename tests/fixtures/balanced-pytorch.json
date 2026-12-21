@@ -1,0 +1,29 @@
+{
+  "format": "SGRTG001",
+  "frames": [
+    1,
+    127,
+    128,
+    129,
+    255,
+    256,
+    257,
+    16521
+  ],
+  "fixture_sha256": "f1b43ff45804de3ec3b40d18ceef305a7e94e7f8a18108d78c1a03f561b6dae7",
+  "generator_sha256": "c4c66640ee6ac0e37c22533809923178e505e44b335ab8b56dd6cc0b55cb4f95",
+  "deployment_graph_sha256": "220530ec87c7209bfcabef603163a07e4c450b64c49f5ce67d03b8b360d8f5f3",
+  "model_state_sha256": "2999fbf921385cd1fc90b84781850055f4f23af5a6037a34a5b0b455f67be3b6",
+  "alignment": 127,
+  "sample_rate": 44100,
+  "hop": 128,
+  "sources": [
+    "drums",
+    "bass",
+    "vocals",
+    "other"
+  ],
+  "plan_sha256": "5d1928cd6d69588a16317cc74f64b69f7c5109df3da6c1ac239b9211abb2c111",
+  "endpoint_sha256": "1010d314528ca5d3ab0f7d5ee0859c81ccb1ba3475acfe2ed31f20e631235040",
+  "pytorch": "2.8.0+cu128"
+}

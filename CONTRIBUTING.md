@@ -1,10 +1,10 @@
 # Contributing
 
-StemgenRT 0.8.0 retains the independent Drums/Bass/Vocals models introduced in 0.7.0, with residual Other,
-13 states, stereo 44.1 kHz input and 128-sample hops. Keep model definitions
-together with matching training, data, objectives, recovery, evaluation and
-export support. Preserve the legacy eight-state API for existing checkpoints.
-See [the architecture guide](docs/independent-stems.md).
+StemgenRT 0.9.0 uses Balanced by default. It preserves one stereo input,
+128-sample hops, 44.1 kHz and residual Other. The model has fifteen
+persistent states. Keep all matching model, training, loss, data, recovery,
+evaluation and export support together. Retain the earlier thirteen-state
+and eight-state APIs. See the [Balanced release guide](docs/balanced.md).
 
 ## Development setup
 
@@ -12,14 +12,28 @@ Use Python 3.12 or later. Install PyTorch 2.8.0 for your CPU or CUDA environment
 then install the development dependencies:
 
 ```bash
-python -m pip install -e '.[streaming,training,onnx,test]' build
+python -m pip install -e '.[streaming,training,onnx,studio-eval,test]' build
 python scripts/download_streaming_model.py
+python scripts/download_streaming_model.py --release v0.7.0
 ```
 
 Data augmentation tests require FFmpeg with the `rubberband` filter. Check it
 with `ffmpeg -hide_banner -h filter=rubberband`.
 
 ## Checks
+
+On Linux x86-64 hosts with AVX2 support, reproduce the CI math settings
+by exporting these variables before starting the CPU test process.
+
+```bash
+export OPENBLAS_CORETYPE=Haswell ATEN_CPU_CAPABILITY=avx2
+export ONEDNN_MAX_CPU_ISA=AVX2 MKL_ENABLE_INSTRUCTIONS=AVX2
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+```
+
+Different vector kernels can change the last bits of bootstrap percentiles
+and small waveform residuals. These settings keep the same numerical checks
+across hosted runners. They apply only to the Linux CPU test job.
 
 Run the CPU suite and build both distributions:
 
@@ -45,7 +59,7 @@ download URL, checksum and matching waveform fixtures together.
 
 Describe the user-visible change and validation in the pull request. Use a
 squash merge for a focused release change. Python package versions are separate
-from the model's 5.8 ms latency suffix; version 0.8.0 matches plugin v0.8.0.
+from the model's 5.8 ms latency suffix; version 0.9.0 matches plugin v0.9.0.
 
 
 ## Comparing a research update

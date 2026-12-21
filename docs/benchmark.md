@@ -7,10 +7,23 @@ Keep the declared test set separate from training/preparation selections.
 
 ```sh
 python scripts/benchmark_full_songs.py --reference-root /data/test \
-  --onnx models/independent.onnx \
-  --sha256 0a49388dd2a47986ab9a161c8764c22853b4d601c188ac052eb530f076d513c7 \
+  --onnx models/balanced.onnx \
+  --sha256 220530ec87c7209bfcabef603163a07e4c450b64c49f5ce67d03b8b360d8f5f3 \
   --output /results/new-full-song-run
 ```
+
+The ONNX renderer starts each song from zero state and scores every original
+sample, including startup and the final partial hop. The graph reports its
+own alignment. Balanced uses 127 samples, giving 255 samples including one
+input block. The v0.7 graph uses 128 samples, giving 256 samples. The renderer
+already compensates this delay once. Supply the original, unshifted mixture
+and references.
+
+The primary museval SDR takes the median of complete one-second frames
+within each song and source, the median across songs for each source,
+then the arithmetic mean of the four sources. The separate whole-song
+score averages per-song energy-ratio SDR within each source and then
+averages sources. Pooling error across all songs gives a different number.
 
 Alternatively use `--estimate-root /aligned-estimates` in place of `--onnx` and
 `--sha256`. This scores four existing stem WAVs per song. `--whole-song-only`

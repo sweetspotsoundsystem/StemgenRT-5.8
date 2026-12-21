@@ -144,3 +144,9 @@ Production scheduling remains unchanged until fresh target-machine evidence
 supports a change. Apple documents the soft real-time behavior in its
 [Mach scheduling guide](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/KernelProgramming/scheduler/scheduler.html)
 and host collaboration in [Understanding audio workgroups](https://developer.apple.com/documentation/audiotoolbox/understanding-audio-workgroups).
+
+## Native comparison for the drum-conditioned model
+
+The conditioned worker probe takes the three exact ONNX partitions of the frozen parent. It keeps separate recurrent and synthesis state for each Bass invocation and applies the calibrated gate and physical residual in the host. The dependency schedule starts the second Bass job as soon as the estimated Drums are available. A four-worker pipeline consumes the previously prepared Bass input and adds one 128-sample hop of graph delay. Both render the same physical four sources after their declared delay.
+
+The registered Linux benchmark runs `python -m stemgenrt.conditioned_worker_evaluation <stage> --plan <path> --sha256 <digest> --output <records>`. Its stages are `prepare`, `parity`, `timing` and `report`. Preparation uses the specified C++ compiler, the ONNX Runtime 1.26.0 headers and shared library, and the public parent partitioner. Parity compares four complete real excerpts with the trained monolithic reference after the correct pre-roll and final flush, and verifies transport resets. Timing pins persistent single-threaded ORT sessions to distinct physical cores, measures per-hop work and completion relative to paced arrivals, and keeps every raw sample. The native test runs outside the shipping plugin.

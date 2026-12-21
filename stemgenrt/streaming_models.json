@@ -1,5 +1,98 @@
 {
   "current": {
+    "filename": "balanced.onnx",
+    "release": "v0.9.0",
+    "url": "https://github.com/sweetspotsoundsystem/StemgenRT-5.8/releases/download/v0.9.0/balanced.onnx",
+    "sha256": "220530ec87c7209bfcabef603163a07e4c450b64c49f5ce67d03b8b360d8f5f3",
+    "bytes": 32081599,
+    "model_state_sha256": "2999fbf921385cd1fc90b84781850055f4f23af5a6037a34a5b0b455f67be3b6",
+    "graph_alignment_samples": 127,
+    "algorithmic_latency_samples": 255,
+    "states": {
+      "drums_audio_history": [
+        1,
+        2,
+        896
+      ],
+      "drums_local_hidden": [
+        2,
+        20,
+        96
+      ],
+      "drums_global_hidden": [
+        2,
+        1,
+        192
+      ],
+      "drums_spectral_numerator_tail": [
+        1,
+        1,
+        2,
+        128
+      ],
+      "drums_waveform_numerator_tail": [
+        1,
+        1,
+        2,
+        128
+      ],
+      "bass_audio_history": [
+        1,
+        2,
+        3968
+      ],
+      "bass_local_hidden": [
+        2,
+        17,
+        80
+      ],
+      "bass_global_hidden": [
+        2,
+        1,
+        160
+      ],
+      "bass_spectral_numerator_tail": [
+        1,
+        1,
+        2,
+        128
+      ],
+      "vocals_audio_history": [
+        1,
+        2,
+        896
+      ],
+      "vocals_local_hidden": [
+        2,
+        20,
+        96
+      ],
+      "vocals_global_hidden": [
+        2,
+        1,
+        192
+      ],
+      "vocals_spectral_numerator_tail": [
+        1,
+        1,
+        2,
+        128
+      ],
+      "previous_estimates": [
+        1,
+        4,
+        2,
+        256
+      ],
+      "previous_features": [
+        1,
+        6,
+        32,
+        24
+      ]
+    }
+  },
+  "v0.7.0": {
     "filename": "independent.onnx",
     "release": "v0.7.0",
     "url": "https://github.com/sweetspotsoundsystem/StemgenRT-5.8/releases/download/v0.7.0/independent.onnx",

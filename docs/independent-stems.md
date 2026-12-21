@@ -234,3 +234,9 @@ M1 Pro quick, and Ryzen Windows [measurements and remaining limits](https://gith
 Those results concern the exact released parent and partitions, not arbitrary
 new exports. Multiple plugin instances multiply the workers and may worsen
 contention. Installed DAW behavior remains distinct from standalone evidence.
+
+## Deadline measurements by host callback size
+
+The native conditioned worker benchmark accepts a final number of 128-sample model hops per host callback. Use one, two or four for the 128-, 256- and 512-sample comparisons. The host processes all hops of a received block before publishing its output. Each native timing record measures the actual callback arrival delay, work duration and completion against its own block deadline. The graph's physical sample delay is reported separately.
+
+Run `python -m stemgenrt.conditioned_callback_evaluation` with `prepare`, `parity`, `timing` and `report`, the registered plan and SHA-256, and an output directory. Each schedule first reproduces the verified per-hop waveform, transport reset and final partial hop on four recordings. The report preserves all observed misses, individual-round and pooled p99, and the registered CPU topology. Measurements on Linux characterize the tested host, runtime and recordings. End-to-end DAW latency requires measurements with a device and driver.

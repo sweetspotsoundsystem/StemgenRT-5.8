@@ -88,7 +88,7 @@ class FilteredBassSeparator(nn.Module):
         state = self.base.initial_state(batch_size, device=device)
         return (*state, *self.correction.initial_state(batch_size, state[0].device))
 
-    def render(self, audio, state=None):
+    def render(self, audio, state=None, *, return_memory=False):
         state = self.initial_state(audio.shape[0], device=audio.device) if state is None else state
         require(isinstance(state, tuple) and len(state) == len(self.base.state_names) + 2,
                 "Incorrect filtered Bass state inventory")
@@ -96,11 +96,14 @@ class FilteredBassSeparator(nn.Module):
         require(gain.shape == (audio.shape[0], 1) and history.shape == (audio.shape[0], 2, TAPS - 1) and
                 all(t.dtype == audio.dtype and t.device == audio.device for t in (gain, history)),
                 "Incorrect filtered Bass gain or correction history")
-        raw = self.base.render(audio, self.base.state_type(*state[:-2]))
+        raw = self.base.render(audio, self.base.state_type(*state[:-2]), return_memory=return_memory)
+        if return_memory:
+            raw, memory = raw
         bass, next_gain, next_history = self.correction(raw.delayed_mixture, raw.deployed[:, 0], gain, history)
         output = bass[:, None]
-        return ModelOutput(output, output, raw.spectral, raw.waveform, raw.delayed_mixture,
-                           (*raw.state, next_gain, next_history), raw.native_raw)
+        out = ModelOutput(output, output, raw.spectral, raw.waveform, raw.delayed_mixture,
+                          (*raw.state, next_gain, next_history), raw.native_raw)
+        return (out, memory) if return_memory else out
 
     def compute_budget(self):
         budget = dict(self.base.compute_budget())

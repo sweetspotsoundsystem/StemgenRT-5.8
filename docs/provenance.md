@@ -6,7 +6,16 @@ with ancestry in [HS-TasNet](https://arxiv.org/abs/2402.17701). The Python
 package is `StemgenRT`, the import is `stemgenrt`, and the training command is
 `stemgenrt-train`. Use the upstream repository for the original `hs_tasnet` API.
 
-## Version 0.7.0
+## Version 0.9.0
+
+Balanced is the default ONNX and plug-in model. Its output correction adds
+two recurrent states. Never reuse a previous model's state. Reset all fifteen
+tensors together at a discontinuity. Keep the first output block's last
+sample when aligning an offline stream. The earlier API for complete aligned
+hops is preserved. See [the release guide](balanced.md), the
+[model card](../MODEL_CARD.md) and the [weights notice](../WEIGHTS-LICENSE.md).
+
+## Historical migration to version 0.7.0
 
 The default ONNX model now combines independently trained Drums, Bass and
 Vocals, with physical-residual Other. Its 13 states are incompatible with the

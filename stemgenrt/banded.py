@@ -117,7 +117,7 @@ class BandSeparator(nn.Module):
         require(all(v.shape == shape and v.dtype == torch.float32 and v.device == device
                     for v, shape in zip(state, shapes)), "Invalid banded state shape, dtype or device")
 
-    def render(self, audio, state=None):
+    def render(self, audio, state=None, *, return_memory=False):
         require(audio.ndim == 3 and audio.shape[1] == 2 and audio.shape[-1] > 0
                 and audio.shape[-1] % 128 == 0 and audio.dtype == torch.float32,
                 "Require FP32 stereo audio with a positive multiple of 128 samples")
@@ -139,9 +139,9 @@ class BandSeparator(nn.Module):
                 long_power = long_spectrum.real.square() + long_spectrum.imag.square()
                 long_scale = long_power.mean((1, 3), keepdim=True).clamp_min(1e-8).sqrt()
                 long_features = torch.log1p((long_power + 1e-12).sqrt() / long_scale).permute(0, 2, 1, 3)
-                masks, local, glob = self.backbone(features, state.local_hidden, state.global_hidden, long_features)
+                masks, local, glob, *memory = self.backbone(features, state.local_hidden, state.global_hidden, long_features, return_memory=return_memory)
             else:
-                masks, local, glob = self.backbone(features, state.local_hidden, state.global_hidden)
+                masks, local, glob, *memory = self.backbone(features, state.local_hidden, state.global_hidden, return_memory=return_memory)
             masks = torch.view_as_complex(masks.contiguous()).permute(0, 2, 3, 1, 4)
             # DC/Nyquist imaginary values cannot contribute to a real waveform.
             # irfft implements that endpoint convention explicitly.
@@ -149,8 +149,8 @@ class BandSeparator(nn.Module):
             estimates, tail = self.synthesis.spectral(separated, state.spectral_numerator_tail)
             next_state = self.state_type(joined[..., -self.history_samples:].clone(), local, glob, tail)
             physical = torch.cat((state.audio_history[..., -128:], audio), -1)[..., :audio.shape[-1]]
-            return ModelOutput(estimates, estimates, estimates, torch.zeros_like(estimates),
-                               physical, next_state, estimates)
+            out = ModelOutput(estimates, estimates, estimates, torch.zeros_like(estimates), physical, next_state, estimates)
+            return (out, memory[0]) if return_memory else out
 
     @torch.no_grad()
     def warm_state(self, audio, state=None):
